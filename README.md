@@ -9,6 +9,7 @@ Turn a short description, a hand-drawn pose, or your own pixel art into a flat, 
 - Sturdy 4 mm standees (5.6 mm at 54 mm scale): colored front and back 4 layers deep, black outline plate, background fill set a little lower so the character stands out
 - Click-in base with three fit tolerances and a fit test kit; one tab size per base size, so any base fits any figure of that size
 - Optional real spool colors (Bambu PLA Matte or Basic) so the preview matches what prints
+- Flat filament style by default (one color per material, black line shading); the original shaded look is one click away
 - Tuned 5-filament palettes (black included) plus a max-colors option
 - Exports STL, 3MF (one part per filament for PrusaSlicer, OrcaSlicer and Bambu Studio) and OBJ, at 28, 32 or 54 mm scale
 

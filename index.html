@@ -175,6 +175,7 @@ dialog.editor::backdrop { background: rgba(10, 12, 18, 0.55); }
         <label class="f">Max colors<select id="maxColors"><option value="all">No limit</option><option value="8">8 (incl. black)</option><option value="5">5 (incl. black, tuned)</option><option value="4">4 (one AMS)</option><option value="3">3</option><option value="2">2</option></select></label>
         <label class="f">Facing<select id="facing"><option value="turned">Three-quarter (turned)</option><option value="front">Straight on</option></select></label>
         <label class="f">Outline<select id="outline"><option value="thick">Bold (2 pixels)</option><option value="thin">Thin (1 pixel)</option></select></label>
+        <label class="f">Art style<select id="artStyle"><option value="flat">Flat (filament style)</option><option value="shaded">Shaded (original)</option></select></label>
         <label class="f">Spool colors<select id="spools"><option value="any">As designed</option><option value="matte">Bambu PLA Matte</option><option value="basic">Bambu PLA Basic</option></select></label>
         <label class="f">Click fit<select id="fit"><option value="tight">Tight (0.10mm)</option><option value="normal">Normal (0.15mm)</option><option value="loose">Loose (0.25mm)</option></select></label>
       </div>
@@ -254,7 +255,7 @@ const state = {
   name: "Bromli", race: "dwarf", cls: "cleric", outfit: "robe", head: "none", weapon: "hammer", offhand: "shield",
   hair: "short", beard: "long", cape: true,
   colors: { skin: "#d9a07a", hair: "#8a4a22", primary: "#e8e2d0", secondary: "#a8262b", metal: "#a9b0bb", leather: "#6b4428", gem: "#59d0ff", trim: "#e2b440", bone: "#ece3c8", base: "#4a4f5a" },
-  tpl: "a_fighter", mixBody: "a_knight", mixHead: "a_ranger", recolor: {}, scale: "28", baseShape: "round", baseSize: "25", baseH: "4", fit: "normal", spools: "any", facing: "turned", outline: "thick", maxColors: "5", shading: false, backColor: true,
+  tpl: "a_fighter", mixBody: "a_knight", mixHead: "a_ranger", recolor: {}, scale: "28", baseShape: "round", baseSize: "25", baseH: "4", fit: "normal", spools: "any", artStyle: "flat", facing: "turned", outline: "thick", maxColors: "5", shading: false, backColor: true,
 };
 
 /* ---------------- Voxel grid ---------------- */
@@ -593,6 +594,39 @@ function matOf(hex) {
   if (h < 255) return "blue";
   return "purple";
 }
+/* Flat style (default): each material prints as one flat color and its deep shadow shades turn into
+   black lines, the way filament pixel standees read best. Lone specks are cleaned up so areas stay solid. */
+const FLAT_DARK = 18; // shades this much darker (Lab L) than the material's main shade become black
+function flatArt(cells, src, mids, colorFor) {
+  const L = hex => hexLab("#" + hex)[0], Lm = {}, out = new Map(), shade = new Set();
+  const xy = k => [Math.floor(k / 2000) - 500, (k % 2000) - 500];
+  for (const [k, i] of cells) {
+    if (i < 0) { out.set(k, "ink"); continue; }
+    const id = src.get(k), m = artMat(id, i), lm = Lm[m] ?? (Lm[m] = L(mids[m]));
+    if (lm > 30 && L(ART[id].pal[i]) < lm - FLAT_DARK) { out.set(k, "ink"); shade.add(k); } else out.set(k, colorFor(m));
+  }
+  const mat = k => { const i = cells.get(k); return colorFor(artMat(src.get(k), i)); };
+  // big shadow areas keep only their rim as a black line (a fold or edge), the inside goes back to color;
+  // checkerboard dithering (chainmail) goes back to color too
+  const inkAt = (x, y) => out.get(spriteKey(x, y)) === "ink";
+  const back = [];
+  for (const k of shade) { const [x, y] = xy(k);
+    const orth = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([a, b]) => inkAt(x + a, y + b)).length;
+    const diag = [[1, 1], [1, -1], [-1, 1], [-1, -1]].filter(([a, b]) => inkAt(x + a, y + b)).length;
+    if (orth + diag === 8 || (orth === 0 && diag >= 3)) back.push(k); }
+  for (const k of back) { out.set(k, mat(k)); shade.delete(k); }
+  for (let pass = 0; pass < 2; pass++) {
+    // shadow pixels that don't join up into a line go back to their color
+    for (const k of shade) { const [x, y] = xy(k); let n = 0;
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if ((a || b) && out.get(spriteKey(x + a, y + b)) === "ink") n++;
+      if (n < 2) { out.set(k, mat(k)); shade.delete(k); } }
+    // a colored pixel boxed in by another color takes that color
+    for (const [k, c] of [...out]) { if (c === "ink") continue; const [x, y] = xy(k), nb = new Map(); let own = 0;
+      for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const d = out.get(spriteKey(x + a, y + b)); if (d === c) own++; else if (d && d !== "ink") nb.set(d, (nb.get(d) || 0) + 1); }
+      if (own) continue; const best = [...nb].sort((p, q) => q[1] - p[1])[0]; if (best && best[1] >= 3) out.set(k, best[0]); }
+  }
+  return out;
+}
 let matInfo = { key: "", list: [] }; // materials in the current figure, for the color pickers
 // the only head swaps that look drawn for the body: helmet trades between armored figures of the same build, plus the elf knight
 const MIX_OK = {}; // head swaps removed (Will, 2026-11-20): every figure stays as drawn
@@ -651,6 +685,7 @@ function artSprite(s, back = false) {
     const sat = Mi[1] < 0.1 ? T[1] * (0.7 + C[1]) : C[1] * T[1] / Mi[1];
     return memo[mk] = hslHex([C[0] + (T[0] - Mi[0]), sat, C[2] + (T[2] - Mi[2])]).slice(1);
   };
+  if (s.artStyle !== "shaded") return finishSprite(flatArt(cells, src, mids, m => "c_" + (rec[m] ? recolor(m, mids[m]) : liven(mids[m]))), (TH[s.scale] || 34) / ART_REF, false);
   for (const [k, i] of cells) { if (i < 0) { out.set(k, "ink"); continue; } const A = ART[src.get(k)]; const m = artMat(src.get(k), i), c = recolor(m, level(A)[i]); out.set(k, "c_" + (rec[m] ? c : liven(c))); }
   return finishSprite(out, (TH[s.scale] || 34) / ART_REF, false);
 }
@@ -2003,7 +2038,7 @@ function fillMixHeads() {
 }
 function syncForm() {
   $("name").value = state.name; fillMixHeads();
-  for (const k of ["tpl", "race", "cls", "outfit", "head", "weapon", "offhand", "hair", "beard", "scale", "baseShape", "baseSize", "baseH", "fit", "spools", "facing", "outline", "maxColors", "mixBody", "mixHead"]) $(k).value = state[k] ?? $(k).options[0].value;
+  for (const k of ["tpl", "race", "cls", "outfit", "head", "weapon", "offhand", "hair", "beard", "scale", "baseShape", "baseSize", "baseH", "fit", "spools", "artStyle", "facing", "outline", "maxColors", "mixBody", "mixHead"]) $(k).value = state[k] ?? $(k).options[0].value;
   updateMode();
   $("cape").checked = state.cape; $("shading").checked = state.shading; $("backColor").checked = state.backColor;
   for (const [k] of COLOR_SLOTS) $("c_" + k).value = state.colors[k];
@@ -2011,7 +2046,7 @@ function syncForm() {
 }
 function readForm() {
   state.name = $("name").value.trim() || "Hero";
-  for (const k of ["outfit", "head", "weapon", "offhand", "hair", "beard", "scale", "baseShape", "baseSize", "baseH", "fit", "spools", "facing", "outline", "maxColors", "mixBody", "mixHead"]) state[k] = $(k).value;
+  for (const k of ["outfit", "head", "weapon", "offhand", "hair", "beard", "scale", "baseShape", "baseSize", "baseH", "fit", "spools", "artStyle", "facing", "outline", "maxColors", "mixBody", "mixHead"]) state[k] = $(k).value;
   state.cape = $("cape").checked; state.shading = $("shading").checked; state.backColor = $("backColor").checked;
   for (const [k] of COLOR_SLOTS) state.colors[k] = $("c_" + k).value;
 }
