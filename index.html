@@ -677,6 +677,19 @@ function liven(hex) {
   const s2 = s < 0.12 || warm ? s : Math.min(0.85, s * 1.12 + 0.03), l2 = Math.min(0.92, Math.pow(l, warm ? 0.95 : 0.9));
   return livenMemo[hex] = hslHex([h, s2, l2]).slice(1);
 }
+// flat style colors: lighter, clearer versions of each material's main shade (Will: "too dark and drab").
+// Values move up toward a bright mid-tone, saturation gets a moderate lift, greys stay neutral.
+const brightMemo = {};
+function brighten(hex) {
+  if (brightMemo[hex]) return brightMemo[hex];
+  const [h, s, l] = rgbHsl(hexRgb("#" + hex));
+  const warm = h >= 10 && h <= 55;
+  if (s < 0.12) return brightMemo[hex] = hslHex([h, s, l + (0.82 - l) * 0.35]).slice(1);
+  const brown = warm && l < 0.42; // leather and wood: a lighter brown, never pushed to orange
+  const target = brown ? 0.42 : warm ? 0.6 : 0.56, l2 = l < target ? l + (target - l) * 0.65 : l + (0.88 - l) * 0.15;
+  const s2 = brown ? Math.min(0.5, s * 0.9) : Math.min(warm ? 0.7 : 0.78, warm ? s * 1.05 + 0.03 : s * 1.2 + 0.08);
+  return brightMemo[hex] = hslHex([h, s2, l2]).slice(1);
+}
 function artParts(s) { return s.tpl === "mix" ? { body: s.mixBody, head: s.mixHead !== s.mixBody && mixOk(s.mixBody, s.mixHead) ? s.mixHead : null } : { body: s.tpl, head: null }; }
 function artSprite(s, back = false) {
   const { body, head } = artParts(s);
@@ -722,7 +735,7 @@ function artSprite(s, back = false) {
     const sat = Mi[1] < 0.1 ? T[1] * (0.7 + C[1]) : C[1] * T[1] / Mi[1];
     return memo[mk] = hslHex([C[0] + (T[0] - Mi[0]), sat, C[2] + (T[2] - Mi[2])]).slice(1);
   };
-  if (s.artStyle !== "shaded") return finishSprite(cleanSpecks(flatArt(cells, src, mids, m => "c_" + (rec[m] ? recolor(m, mids[m]) : liven(mids[m])))), (TH[s.scale] || 34) / ART_REF, false);
+  if (s.artStyle !== "shaded") return finishSprite(cleanSpecks(flatArt(cells, src, mids, m => "c_" + (rec[m] ? recolor(m, mids[m]) : brighten(mids[m])))), (TH[s.scale] || 34) / ART_REF, false);
   for (const [k, i] of cells) { if (i < 0) { out.set(k, "ink"); continue; } const A = ART[src.get(k)]; const m = artMat(src.get(k), i), c = recolor(m, level(A)[i]); out.set(k, "c_" + (rec[m] ? c : liven(c))); }
   return finishSprite(cleanSpecks(out), (TH[s.scale] || 34) / ART_REF, false);
 }
@@ -2205,7 +2218,7 @@ function rebuild() {
   let o = 0; const bb = [1e9, -1e9, 1e9, -1e9, 1e9, -1e9];
   for (const { P, mesh } of pieces) for (let t = 0; t < mesh.tris.length / 3; t++) {
     const sl = mono ? "mono" : mesh.triColor[t];
-    const c = cache[sl] || (cache[sl] = new THREE.Color(mono ? "#b8bcc4" : colorOf(sl)).convertSRGBToLinear());
+    const c = cache[sl] || (cache[sl] = new THREE.Color(mono ? "#b8bcc4" : colorOf(sl)) /* three.js already reads hex as sRGB; converting again made every color darker */);
     const i0 = mesh.tris[t * 3] * 3;
     const jitter = mono ? 1 : 0.95 + ((Math.round(P[i0] * 7 + P[i0 + 1] * 13 + P[i0 + 2] * 5) & 7) / 7) * 0.07;
     for (let k = 0; k < 3; k++) {
