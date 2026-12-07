@@ -596,14 +596,28 @@ function matOf(hex) {
 }
 /* Flat style (default): each material prints as one flat color and its deep shadow shades turn into
    black lines, the way filament pixel standees read best. Lone specks are cleaned up so areas stay solid. */
-const FLAT_DARK = 18; // shades this much darker (Lab L) than the material's main shade become black
+const FLAT_DARK = 24; // shades this much darker (Lab L) than the material's main shade become black (more for light materials like bone)
 function flatArt(cells, src, mids, colorFor) {
   const L = hex => hexLab("#" + hex)[0], Lm = {}, out = new Map(), shade = new Set();
+  // a warm shade on a light material (brown shadows on a skull or bone) prints as the figure's own
+  // darker material of the same hue when it has one, instead of black
+  const hues = Object.keys(mids).map(mm => { const [h, sa] = rgbHsl(hexRgb("#" + mids[mm])); return { mm, h, sa, l: L(mids[mm]) }; });
+  const shadeAlt = (hx, l, m, lm, up = false) => {
+    const [h, sa] = rgbHsl(hexRgb("#" + hx)); if (sa < 0.2) return null;
+    let best = null, bd = 1e9;
+    for (const c of hues) { if (c.mm === m || c.sa < 0.2 || (up ? c.l <= lm : c.l >= lm)) continue; const dh = Math.min(Math.abs(c.h - h), 360 - Math.abs(c.h - h)); if (dh > 35) continue; const d = Math.abs(c.l - l); if (d < 20 && d < bd) { bd = d; best = c.mm; } }
+    return best;
+  };
   const xy = k => [Math.floor(k / 2000) - 500, (k % 2000) - 500];
   for (const [k, i] of cells) {
     if (i < 0) { out.set(k, "ink"); continue; }
     const id = src.get(k), m = artMat(id, i), lm = Lm[m] ?? (Lm[m] = L(mids[m]));
-    if (lm > 30 && L(ART[id].pal[i]) < lm - FLAT_DARK) { out.set(k, "ink"); shade.add(k); } else out.set(k, colorFor(m));
+    const hx = ART[id].pal[i], l = L(hx);
+    if (lm > 30 && l < lm - FLAT_DARK - Math.max(0, lm - 60) * 0.6) {
+      const alt = shadeAlt(hx, l, m, lm);
+      if (alt) out.set(k, colorFor(alt)); else { out.set(k, "ink"); shade.add(k); }
+    } else if (l > lm + 25) { const alt = shadeAlt(hx, l, m, lm, true); out.set(k, colorFor(alt || m)); } // a light tone grouped with a dark material (bone tan among browns)
+    else out.set(k, colorFor(m));
   }
   const mat = k => { const i = cells.get(k); return colorFor(artMat(src.get(k), i)); };
   // big shadow areas keep only their rim as a black line (a fold or edge), the inside goes back to color;
@@ -624,6 +638,29 @@ function flatArt(cells, src, mids, colorFor) {
     for (const [k, c] of [...out]) { if (c === "ink") continue; const [x, y] = xy(k), nb = new Map(); let own = 0;
       for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const d = out.get(spriteKey(x + a, y + b)); if (d === c) own++; else if (d && d !== "ink") nb.set(d, (nb.get(d) || 0) + 1); }
       if (own) continue; const best = [...nb].sort((p, q) => q[1] - p[1])[0]; if (best && best[1] >= 3) out.set(k, best[0]); }
+  }
+  return out;
+}
+/* No stray pixels (Will, 2026-12-07): a colored pixel on the silhouette edge becomes black so the outline
+   stays closed, and a color patch of one or two pixels takes the color most of its neighbors have
+   (a detail that only touches black, like a rib, stays). */
+function cleanSpecks(out) {
+  const xy = k => [Math.floor(k / 2000) - 500, (k % 2000) - 500], N4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  for (const [k, c] of [...out]) { if (c === "ink") continue; const [x, y] = xy(k); if (N4.some(([a, b]) => !out.has(spriteKey(x + a, y + b)))) out.set(k, "ink"); }
+  for (let pass = 0; pass < 12; pass++) {
+    let changed = 0; const seen = new Set();
+    for (const [k0, c] of out) {
+      if (c === "ink" || seen.has(k0)) continue;
+      const comp = [k0], st = [k0]; seen.add(k0);
+      while (st.length) { const [x, y] = xy(st.pop()); for (const [a, b] of N4) { const kk = spriteKey(x + a, y + b); if (out.get(kk) === c && !seen.has(kk)) { seen.add(kk); comp.push(kk); st.push(kk); } } }
+      if (comp.length > 2) continue;
+      const nb = new Map();
+      for (const k of comp) { const [x, y] = xy(k); for (const [a, b] of N4) { const d = out.get(spriteKey(x + a, y + b)); if (d && d !== c && d !== "ink") nb.set(d, (nb.get(d) || 0) + 1); } }
+      const to = [...nb].sort((p, q) => q[1] - p[1])[0];
+      if (!to) continue; // a thin detail on black (ribs, a glint) is drawn on purpose: keep it
+      for (const k of comp) out.set(k, to[0]); changed++;
+    }
+    if (!changed) break;
   }
   return out;
 }
@@ -685,9 +722,9 @@ function artSprite(s, back = false) {
     const sat = Mi[1] < 0.1 ? T[1] * (0.7 + C[1]) : C[1] * T[1] / Mi[1];
     return memo[mk] = hslHex([C[0] + (T[0] - Mi[0]), sat, C[2] + (T[2] - Mi[2])]).slice(1);
   };
-  if (s.artStyle !== "shaded") return finishSprite(flatArt(cells, src, mids, m => "c_" + (rec[m] ? recolor(m, mids[m]) : liven(mids[m]))), (TH[s.scale] || 34) / ART_REF, false);
+  if (s.artStyle !== "shaded") return finishSprite(cleanSpecks(flatArt(cells, src, mids, m => "c_" + (rec[m] ? recolor(m, mids[m]) : liven(mids[m])))), (TH[s.scale] || 34) / ART_REF, false);
   for (const [k, i] of cells) { if (i < 0) { out.set(k, "ink"); continue; } const A = ART[src.get(k)]; const m = artMat(src.get(k), i), c = recolor(m, level(A)[i]); out.set(k, "c_" + (rec[m] ? c : liven(c))); }
-  return finishSprite(out, (TH[s.scale] || 34) / ART_REF, false);
+  return finishSprite(cleanSpecks(out), (TH[s.scale] || 34) / ART_REF, false);
 }
 const spriteKey = (x, y) => (x + 500) * 2000 + (y + 500);
 function finishSprite(cells, ps, addOutline = true) {
@@ -1581,6 +1618,13 @@ function buildParts(s) {
   const n = Math.ceil(tw / 2 / ps), fill = new Set(sp.fill || []);
   for (let x = -n; x < n; x++) if (!sp.pix.has(sp.key(x, 0))) { sp.pix.set(sp.key(x, 0), "ink"); fill.add(sp.key(x, 0)); }
   for (const [k, m] of fillHoles(sp).pix) if (!sp.pix.has(k)) { sp.pix.set(k, m); fill.add(k); } // the strip can close gaps (between the legs): fill them black
+  // fold to the filament count on the pixels themselves (front and back together), then clear any specks the folding leaves
+  let colorMap = null;
+  const pseudo = { triColor: [...sp.pix.values(), ...(bsp ? bsp.pix.values() : [])] };
+  if (s.maxColors && s.maxColors !== "all" && !(TEMPLATES[s.tpl] && s.maxColors === "5")) colorMap = limitColors(pseudo, Number(s.maxColors));
+  if (SPOOL_LINES[s.spools]) colorMap = mergeSameColors(pseudo, colorMap); // shades that land on the same spool become one filament
+  if (colorMap) for (const P of [sp, bsp]) if (P) for (const [k, m] of P.pix) P.pix.set(k, colorMap.get(m) || m);
+  if (ART[s.tpl]) { cleanSpecks(sp.pix); if (bsp) cleanSpecks(bsp.pix); }
   const minX = Math.min(sp.minX, -n), maxX = Math.max(sp.maxX, n - 1);
   let xs = lin(minX, maxX + 1, ps), ys = lin(0, sp.maxY + 1, ps), zs = uniq([0, Tp - Fr, Tp + Rz - Cd, Tp, Tp + Rz, ...(bsp ? [Rb] : [])]);
   // Back face colors come from a back-view sprite; the silhouette outline stays black on both faces.
@@ -1630,11 +1674,8 @@ function buildParts(s) {
     for (let i = 1; i < m.verts.length; i += 3) m.verts[i] -= bh;
     base = m;
   }
-  let colorMap = null;
-  if (s.maxColors && s.maxColors !== "all" && !(TEMPLATES[s.tpl] && s.maxColors === "5")) colorMap = limitColors(fig, Number(s.maxColors));
-  if (SPOOL_LINES[s.spools]) colorMap = mergeSameColors(fig, colorMap); // shades that land on the same spool become one filament
   let topY = 0; for (let i = 1; i < fig.verts.length; i += 3) topY = Math.max(topY, fig.verts[i]);
-  return { fig, figGrid: { G, xs, ys, zs }, colorMap, base, backColor: !!bsp, vs: ps, vf: ps, flat: true, th: hasBase ? th : 0, z0: 0, bh, fit, figHeight: topY, Tp, Rz, sprite: sp };
+  return { fig, figGrid: { G, xs, ys, zs }, colorMap: null, base, backColor: !!bsp, vs: ps, vf: ps, flat: true, th: hasBase ? th : 0, z0: 0, bh, fit, figHeight: topY, Tp, Rz, sprite: sp, backSprite: bsp };
 }
 
 /* One tab size per base size (like the commercial standees: 16 mm on a 25 mm base, 32 mm on a 50 mm
@@ -2375,7 +2416,7 @@ $("editPx").addEventListener("click", edOpen);
 window.addEventListener("keydown", e => { if ($("editor").open && (e.metaKey || e.ctrlKey) && e.key === "z") { e.preventDefault(); $("edUndo").click(); } });
 
 // test hook
-window.__bitforge = { ED, edOpen, get edited() { return edited; }, TEMPLATES, ART, get matInfo() { return matInfo; }, templateSprite, makeSprite, readUpload, setUpload: u => { upload = u; }, readable, relLum, state, buildSprite, buildParts, printObjects, stlBinary, threeMF, objFiles, parseText, voxelSize, colorOf, RACES, CLASSES, OPTS, get current() { return current; } };
+window.__bitforge = { cleanSpecks, ED, edOpen, get edited() { return edited; }, TEMPLATES, ART, get matInfo() { return matInfo; }, templateSprite, makeSprite, readUpload, setUpload: u => { upload = u; }, readable, relLum, state, buildSprite, buildParts, printObjects, stlBinary, threeMF, objFiles, parseText, voxelSize, colorOf, RACES, CLASSES, OPTS, get current() { return current; } };
 
 Object.assign(state, parseText($("desc").value, state)); state.name = "Bromli";
 applyTemplate(state, state.tpl); syncForm(); resize(); rebuild();
