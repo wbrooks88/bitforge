@@ -175,9 +175,10 @@ dialog.editor::backdrop { background: rgba(10, 12, 18, 0.55); }
         <label class="f">Max colors<select id="maxColors"><option value="all">No limit</option><option value="8">8 (incl. black)</option><option value="5">5 (incl. black, tuned)</option><option value="4">4 (one AMS)</option><option value="3">3</option><option value="2">2</option></select></label>
         <label class="f">Facing<select id="facing"><option value="turned">Three-quarter (turned)</option><option value="front">Straight on</option></select></label>
         <label class="f">Outline<select id="outline"><option value="thick">Bold (2 pixels)</option><option value="thin">Thin (1 pixel)</option></select></label>
+        <label class="f">Spool colors<select id="spools"><option value="any">As designed</option><option value="matte">Bambu PLA Matte</option><option value="basic">Bambu PLA Basic</option></select></label>
         <label class="f">Click fit<select id="fit"><option value="tight">Tight (0.10mm)</option><option value="normal">Normal (0.15mm)</option><option value="loose">Loose (0.25mm)</option></select></label>
       </div>
-      <p class="hint">Minis are flat pixel standees: a black outline plate with the colored pixels raised a few layers on the front. Print the figure lying on its back (colors only change in the top layers), then click its tab into the slot in the base. Files are in millimetres, Z up; 3MF and OBJ keep colors for multi-material printers.</p>
+      <p class="hint">Minis are flat pixel standees, 4 mm thick: a black outline plate with the colored pixels raised a few layers on the front, and the black fill between the legs set a little lower so the character stands out. Print the figure lying on its back (colors change only in the bottom and top layers), then click its tab into the slot in the base. Every figure has the same tab for its base size, so bases are interchangeable. Spool colors snaps the colors to real Bambu spools so the preview matches the print. Files are in millimetres, Z up; 3MF and OBJ keep colors for multi-material printers.</p>
     </section>
   </aside>
 
@@ -253,7 +254,7 @@ const state = {
   name: "Bromli", race: "dwarf", cls: "cleric", outfit: "robe", head: "none", weapon: "hammer", offhand: "shield",
   hair: "short", beard: "long", cape: true,
   colors: { skin: "#d9a07a", hair: "#8a4a22", primary: "#e8e2d0", secondary: "#a8262b", metal: "#a9b0bb", leather: "#6b4428", gem: "#59d0ff", trim: "#e2b440", bone: "#ece3c8", base: "#4a4f5a" },
-  tpl: "a_fighter", mixBody: "a_knight", mixHead: "a_ranger", recolor: {}, scale: "28", baseShape: "round", baseSize: "25", baseH: "4", fit: "normal", facing: "turned", outline: "thick", maxColors: "5", shading: false, backColor: true,
+  tpl: "a_fighter", mixBody: "a_knight", mixHead: "a_ranger", recolor: {}, scale: "28", baseShape: "round", baseSize: "25", baseH: "4", fit: "normal", spools: "any", facing: "turned", outline: "thick", maxColors: "5", shading: false, backColor: true,
 };
 
 /* ---------------- Voxel grid ---------------- */
@@ -1389,9 +1390,9 @@ function fillHoles(sp) {
   const push = (x, y) => { if (x < x0 || x > x1 || y < y0 || y > y1) return; const k = spriteKey(x, y); if (out.has(k) || sp.pix.has(k)) return; out.add(k); st.push([x, y]); };
   for (let x = x0; x <= x1; x++) { push(x, y0); push(x, y1); } for (let y = y0; y <= y1; y++) { push(x0, y); push(x1, y); }
   while (st.length) { const [x, y] = st.pop(); push(x + 1, y); push(x - 1, y); push(x, y + 1); push(x, y - 1); }
-  let pix = null;
-  for (let x = x0 + 1; x < x1; x++) for (let y = 0; y < y1; y++) { const k = spriteKey(x, y); if (!sp.pix.has(k) && !out.has(k)) { if (!pix) pix = new Map(sp.pix); pix.set(k, "ink"); } }
-  return pix ? { ...sp, pix } : sp;
+  let pix = null; const fill = new Set(sp.fill || []);
+  for (let x = x0 + 1; x < x1; x++) for (let y = 0; y < y1; y++) { const k = spriteKey(x, y); if (!sp.pix.has(k) && !out.has(k)) { if (!pix) pix = new Map(sp.pix); pix.set(k, "ink"); fill.add(k); } }
+  return pix ? { ...sp, pix, fill } : sp; // fill: the added background pixels, printed a little lower than the figure
 }
 function makeSprite0(s, back = false) {
   const sp = makeSprite1(s, back);
@@ -1525,23 +1526,28 @@ function rectGrid(xs, ys, zs, sample) {
 const FITS = { tight: 0.1, normal: 0.15, loose: 0.25 };
 /* Build the printable parts. The figure is a flat pixel standee: a black outline plate with the colored
    pixels raised slightly on the front, plus a snap tab under the feet. The base has a matching slot.
+   Sizes follow sturdy commercial pixel standees: 4.0 mm thick (5.6 mm at 54mm scale), colors 0.8 mm
+   deep on both faces so light colors cover the black, background fill (gaps between the legs, the strip
+   under the feet) 0.8 mm lower so the character stands out, and one tab size per base size so any
+   figure fits any base of that size.
    Units are mm in viewer space: x right, y up, z toward the front; the figure's back is z = 0 and the base top is y = 0. */
 function buildParts(s) {
   const sp = makeSprite(s);
   const ps = sp.ps || voxelSize(s.scale) / 2;
-  const Tp = Math.min(s.scale === "54" ? 4.6 : 3.2, Math.max(2.4, Math.round(ps * 3.4 / 0.2) * 0.2)), Rz = s.scale === "54" ? 0.6 : 0.4;
-  const bsp = s.backColor ? makeSprite(s, true) : null, Rb = 0.4;
+  const Rz = s.scale === "54" ? 0.6 : 0.4, Tp = (s.scale === "54" ? 5.6 : 4.0) - Rz;
+  const Fr = 0.8, Cd = 0.8; // background fill sits Fr lower; colors run Cd deep from the front face
+  const bsp = s.backColor ? makeSprite(s, true) : null, Rb = 0.8; // back colors: bottom 4 layers
   const hasBase = s.baseShape !== "none";
   const fit = FITS[s.fit] ?? 0.15;
   const bh = Number(s.baseH), sd = bh - 1.2, th = sd - 0.2;
-  const tw = Math.min((2 * sp.hip + 2) * ps, Number(s.baseSize) - 8), tt = Tp;
+  const tw = s.tpl === "fittest" ? Math.min((2 * sp.hip + 2) * ps, Number(s.baseSize) - 8) : tabWidth(s.baseSize), tt = Tp - Fr;
   const rh = 0.4, ry0 = -th + 0.6, ry1 = -th + 1.4, rx = tw / 2 - 1;
   // ground strip so the tab is fully joined to the plate
-  const n = Math.ceil(tw / 2 / ps);
-  for (let x = -n; x < n; x++) if (!sp.pix.has(sp.key(x, 0))) sp.pix.set(sp.key(x, 0), "ink");
-  for (const [k, m] of fillHoles(sp).pix) if (!sp.pix.has(k)) sp.pix.set(k, m); // the strip can close gaps (between the legs): fill them black
+  const n = Math.ceil(tw / 2 / ps), fill = new Set(sp.fill || []);
+  for (let x = -n; x < n; x++) if (!sp.pix.has(sp.key(x, 0))) { sp.pix.set(sp.key(x, 0), "ink"); fill.add(sp.key(x, 0)); }
+  for (const [k, m] of fillHoles(sp).pix) if (!sp.pix.has(k)) { sp.pix.set(k, m); fill.add(k); } // the strip can close gaps (between the legs): fill them black
   const minX = Math.min(sp.minX, -n), maxX = Math.max(sp.maxX, n - 1);
-  let xs = lin(minX, maxX + 1, ps), ys = lin(0, sp.maxY + 1, ps), zs = bsp ? [0, Rb, Tp, Tp + Rz] : [0, Tp, Tp + Rz];
+  let xs = lin(minX, maxX + 1, ps), ys = lin(0, sp.maxY + 1, ps), zs = uniq([0, Tp - Fr, Tp + Rz - Cd, Tp, Tp + Rz, ...(bsp ? [Rb] : [])]);
   // Back face colors come from a back-view sprite; the silhouette outline stays black on both faces.
   const backColor = (x, y, m) => {
     if (!bsp) return "ink";
@@ -1553,9 +1559,9 @@ function buildParts(s) {
     if (cy > 0) {
       const ix = Math.floor(cx / ps), iy = Math.floor(cy / ps), m = sp.pix.get(sp.key(ix, iy));
       if (!m) return null;
-      if (cz > (m === "ink" ? Tp : Tp + Rz)) return null;
+      if (cz > (fill.has(sp.key(ix, iy)) ? Tp - Fr : m === "ink" ? Tp : Tp + Rz)) return null;
       if (bsp && cz < Rb) return backColor(ix, iy, m);
-      return cz < Tp ? "ink" : m;
+      return m !== "ink" && cz > Tp + Rz - Cd ? m : "ink";
     }
     if (!hasBase) return null;
     if (cy > -th && Math.abs(cx) < tw / 2 && cz > 0 && cz < tt) return "ink";
@@ -1590,9 +1596,47 @@ function buildParts(s) {
     base = m;
   }
   let colorMap = null;
-  if (s.maxColors && s.maxColors !== "all" && !(TEMPLATES[s.tpl] && s.maxColors === "5") && !(ART[s.tpl] && (s.maxColors === "5" || s.maxColors === "8"))) colorMap = limitColors(fig, Number(s.maxColors));
+  if (s.maxColors && s.maxColors !== "all" && !(TEMPLATES[s.tpl] && s.maxColors === "5")) colorMap = limitColors(fig, Number(s.maxColors));
+  if (SPOOL_LINES[s.spools]) colorMap = mergeSameColors(fig, colorMap); // shades that land on the same spool become one filament
   let topY = 0; for (let i = 1; i < fig.verts.length; i += 3) topY = Math.max(topY, fig.verts[i]);
   return { fig, figGrid: { G, xs, ys, zs }, colorMap, base, backColor: !!bsp, vs: ps, vf: ps, flat: true, th: hasBase ? th : 0, z0: 0, bh, fit, figHeight: topY, Tp, Rz, sprite: sp };
+}
+
+/* One tab size per base size (like the commercial standees: 16 mm on a 25 mm base, 32 mm on a 50 mm
+   base), so a base fits every figure made for that base size. */
+function tabWidth(baseSize) { const b = Number(baseSize); return b >= 50 ? 32 : b >= 40 ? 24 : b >= 32 ? 20 : 16; }
+
+/* Real spool colors (Bambu Studio's own color codes). "Spool colors" snaps every figure color to the
+   nearest spool of one line, so the preview shows what will actually print. */
+const SPOOL_LINES = {
+  matte: { label: "Bambu PLA Matte", list: "Mandarin Orange:F99963|Sky Blue:56B7E6|Marine Blue:0078BF|Ice Blue:A3D8E1|Dark Blue:042F56|Nardo Gray:757575|Ash Gray:9B9EA0|Apple Green:C2E189|Grass Green:61C680|Dark Green:68724D|Charcoal:000000|Dark Chocolate:4D3324|Latte Brown:D3B7A7|Dark Brown:7D6556|Caramel:AE835B|Sakura Pink:E8AFCF|Lilac Purple:AE96D4|Scarlet Red:DE4343|Terracotta:B15533|Plum:950051|Dark Red:BB3D43|Ivory White:FFFFFF|Bone White:CBC6B8|Lemon Yellow:F7D959|Desert Tan:E8DBB7" },
+  basic: { label: "Bambu PLA Basic", list: "Orange:FF6A13|Pumpkin Orange:FF9016|Blue Gray:5B6579|Cobalt Blue:0056B8|Turquoise:00B1B7|Cyan:0086D6|Blue:0A2989|Gray:8E9089|Silver:A6A9AA|Light Gray:D1D3D5|Dark Gray:545454|Mistletoe Green:3F8E43|Bright Green:BECF00|Bambu Green:00AE42|Black:000000|Brown:9D432C|Cocoa Brown:6F5034|Beige:F7E6DE|Pink:F55A74|Indigo Purple:482960|Purple:5E43B7|Magenta:EC008C|Red:C12E1F|Maroon Red:9D2235|Hot Pink:F5547C|Jade White:FFFFFF|Yellow:F4EE2A|Sunflower Yellow:FEC600|Bronze:847D48|Gold:E4BD68" },
+};
+for (const L of Object.values(SPOOL_LINES)) L.spools = L.list.split("|").map(e => { const [name, h] = e.split(":"); return { name, hex: "#" + h.toLowerCase() }; });
+const spoolMemo = {};
+function hexLab(hex) {
+  const [R, G, B] = hexRgb(hex).map(v => { v /= 255; return v > 0.04045 ? ((v + 0.055) / 1.055) ** 2.4 : v / 12.92; });
+  const f = t => t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
+  const x = f((0.4124 * R + 0.3576 * G + 0.1805 * B) / 0.95047), y = f(0.2126 * R + 0.7152 * G + 0.0722 * B), z = f((0.0193 * R + 0.1192 * G + 0.9505 * B) / 1.08883);
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+}
+function nearestSpool(hex, line) {
+  const key = line + hex; if (spoolMemo[key]) return spoolMemo[key];
+  const a = hexLab(hex); let best = null, bd = 1e18;
+  for (const sp of SPOOL_LINES[line].spools) { // CIE Lab distance keeps hues: a dusty blue picks a blue spool, not gray
+    const b = sp.lab || (sp.lab = hexLab(sp.hex)), d = (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+    if (d < bd) { bd = d; best = sp; }
+  }
+  return spoolMemo[key] = best;
+}
+function mergeSameColors(mesh, map) {
+  const first = new Map(), m2 = new Map();
+  for (const c of new Set(mesh.triColor)) {
+    const h = c === "ink" ? "ink" : colorOf(c), to = h === "#000000" ? "ink" : (first.get(h) || c);
+    if (!first.has(h)) first.set(h, to); m2.set(c, to);
+  }
+  mesh.triColor = mesh.triColor.map(c => m2.get(c));
+  return map ? new Map([...map].map(([k, v]) => [k, m2.get(v) || v])) : m2;
 }
 
 /* Limit the figure to n filaments (black outline included): repeatedly fold the least-used color
@@ -1959,7 +2003,7 @@ function fillMixHeads() {
 }
 function syncForm() {
   $("name").value = state.name; fillMixHeads();
-  for (const k of ["tpl", "race", "cls", "outfit", "head", "weapon", "offhand", "hair", "beard", "scale", "baseShape", "baseSize", "baseH", "fit", "facing", "outline", "maxColors", "mixBody", "mixHead"]) $(k).value = state[k];
+  for (const k of ["tpl", "race", "cls", "outfit", "head", "weapon", "offhand", "hair", "beard", "scale", "baseShape", "baseSize", "baseH", "fit", "spools", "facing", "outline", "maxColors", "mixBody", "mixHead"]) $(k).value = state[k] ?? $(k).options[0].value;
   updateMode();
   $("cape").checked = state.cape; $("shading").checked = state.shading; $("backColor").checked = state.backColor;
   for (const [k] of COLOR_SLOTS) $("c_" + k).value = state.colors[k];
@@ -1967,7 +2011,7 @@ function syncForm() {
 }
 function readForm() {
   state.name = $("name").value.trim() || "Hero";
-  for (const k of ["outfit", "head", "weapon", "offhand", "hair", "beard", "scale", "baseShape", "baseSize", "baseH", "fit", "facing", "outline", "maxColors", "mixBody", "mixHead"]) state[k] = $(k).value;
+  for (const k of ["outfit", "head", "weapon", "offhand", "hair", "beard", "scale", "baseShape", "baseSize", "baseH", "fit", "spools", "facing", "outline", "maxColors", "mixBody", "mixHead"]) state[k] = $(k).value;
   state.cape = $("cape").checked; state.shading = $("shading").checked; state.backColor = $("backColor").checked;
   for (const [k] of COLOR_SLOTS) state.colors[k] = $("c_" + k).value;
 }
@@ -2043,9 +2087,13 @@ let meshObj = null, mono = false, current = null, firstFrame = true;
 function hexRgb(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
 function shade(hex, f) { const [r, g, b] = hexRgb(hex); const d = v => Math.max(0, Math.min(255, Math.round(v * f))).toString(16).padStart(2, "0"); return "#" + d(r) + d(g) + d(b); }
 function colorOf(slot) {
+  const c = colorOf0(slot);
+  return slot === "ink" || !SPOOL_LINES[state.spools] ? c : nearestSpool(c, state.spools).hex;
+}
+function colorOf0(slot) {
   const sfx = slot.slice(-1);
   if (sfx === "+" || sfx === "-") {
-    const [r, g, b] = hexRgb(colorOf(slot.slice(0, -1)));
+    const [r, g, b] = hexRgb(colorOf0(slot.slice(0, -1)));
     const f = sfx === "+" ? v => v + (255 - v) * 0.28 : v => v * 0.66;
     return "#" + [r, g, b].map(v => Math.round(f(v)).toString(16).padStart(2, "0")).join("");
   }
@@ -2109,8 +2157,13 @@ function rebuild() {
     ["Figure", `${H.toFixed(1)} mm tall`], ["Width", `${(fx[1] - fx[0]).toFixed(1)} mm`],
     ["Base", parts.base ? `${state.baseSize} mm ${state.baseShape}` : "none"],
     ["Fit gap", parts.base ? `${parts.fit.toFixed(2)} mm` : "-"],
-    ["Colors", `${new Set(parts.fig.triColor.map(colorOf)).size} on figure`], ["Pixel", parts.vf.toFixed(2) + " mm"], ["Thickness", `${parts.Tp.toFixed(1)} + ${parts.Rz.toFixed(1)} mm`], ["Triangles", (nt / 3).toLocaleString()], ["Build", (performance.now() - t0).toFixed(0) + " ms"],
+    ["Colors", `${new Set(parts.fig.triColor.map(colorOf)).size} on figure`], ["Pixel", parts.vf.toFixed(2) + " mm"], ["Thickness", `${(parts.Tp + parts.Rz).toFixed(1)} mm`], ["Spools", spoolList(parts).join(", ")], ["Triangles", (nt / 3).toLocaleString()], ["Build", (performance.now() - t0).toFixed(0) + " ms"],
   ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+}
+function spoolList(parts) { // the figure's filaments as real spools: the chosen line, else the nearest Matte spool
+  const line = SPOOL_LINES[state.spools] ? state.spools : "matte", tag = SPOOL_LINES[state.spools] ? "" : "~";
+  const cols = [...new Set(parts.fig.triColor)].sort((a, b) => (b === "ink") - (a === "ink"));
+  return [...new Set(cols.map(c => c === "ink" ? "Black" : tag + nearestSpool(colorOf(c), line).name))];
 }
 function frame(bb, H) {
   const span = Math.max(bb[1] - bb[0], bb[3] - bb[2], bb[5] - bb[4]);
@@ -2160,10 +2213,11 @@ async function exportFormat(which) {
     const readme = [
       `${state.name} - Bitforge voxel mini`,
       `Scale ${state.scale}mm, voxel ${current.vf.toFixed(3)} mm. Units: millimetres, Z up, parts sit on Z = 0.`,
-      `Figure: flat pixel standee, ${current.Tp.toFixed(1)} mm black plate + ${current.Rz.toFixed(1)} mm raised color pixels, already laid on its back for printing. ${current.backColor ? "The back face is colored too (bottom 2 layers), so color changes happen in the first and last layers." : "For multi-color printing, the color changes only happen in the top layers."}`,
-      current.base ? `Base: ${state.baseSize}mm ${state.baseShape}, ${state.baseH}mm tall. Push the figure's tab into the slot until the ridge clicks into the groove. Fit gap ${current.fit} mm per side; choose Tight or Loose if your printer runs fat or thin.` : `No base.`,
+      `Figure: flat pixel standee, ${(current.Tp + current.Rz).toFixed(1)} mm thick: ${current.Tp.toFixed(1)} mm black plate + ${current.Rz.toFixed(1)} mm raised color pixels, colors 0.8 mm deep so light colors cover the black, background fill 0.8 mm lower than the figure. Already laid on its back for printing. ${current.backColor ? "The back face is colored too (bottom 4 layers), so color changes happen only in the first and last layers." : "For multi-color printing, the color changes only happen in the top layers."}`,
+      `Spools (${SPOOL_LINES[state.spools] ? SPOOL_LINES[state.spools].label : "nearest Bambu PLA Matte; colors as designed"}), filament 1, 2, 3...: ${spoolList(current).join(", ")}.`,
+      current.base ? `Base: ${state.baseSize}mm ${state.baseShape}, ${state.baseH}mm tall. Push the figure's tab (${tabWidth(state.baseSize)} mm wide, the same on every figure for this base size) into the slot until the ridge clicks into the groove. Fit gap ${current.fit} mm per side; choose Tight or Loose if your printer runs fat or thin.` : `No base.`,
       `Multi-color: the .3mf opens in PrusaSlicer, OrcaSlicer and Bambu Studio as one figure made of one part per color, already set to filament 1 (black), 2, 3... in the order listed in the figure-by-color folder. Match those filament slots to your spools. The figure-by-color STLs are the same parts for any other slicer: load them together as one multi-part object.`,
-      `Suggested slicer settings: 0.4 mm nozzle, 0.2 mm layers (the colored faces are exactly 2 layers), 100% infill, no supports, figure flat on the bed as exported.`,
+      `Suggested slicer settings: 0.4 mm nozzle, 0.2 mm layers (colors are 4 layers deep), 100% infill, no supports, figure flat on the bed as exported.`,
       `Recipe: ${JSON.stringify(state)}`, "",
     ].join("\n");
     await deliver(base + (which.length > 1 ? "" : "-" + which[0]) + ".zip", zip([...files, ["README.txt", readme]]));
