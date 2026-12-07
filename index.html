@@ -753,8 +753,11 @@ function finishSprite(cells, ps, addOutline = true) {
   // cells: Map key -> slot, y = 1 is the lowest figure row. Centers the feet on x = 0 and adds the
   // 8-neighbour silhouette outline (or, for art that already has one, drops it so the outline row is y = 0).
   const xy = k => [Math.floor(k / 2000) - 500, (k % 2000) - 500];
-  let fl = 1e9, fr = -1e9;
-  for (const [k] of cells) { const [x, y] = xy(k); if (y === 1) { fl = Math.min(fl, x); fr = Math.max(fr, x); } }
+  // center on both feet: use the lowest few rows, not just the lowest one (in a wide stance one foot can sit a pixel or two higher)
+  let fl = 1e9, fr = -1e9, top = 0;
+  for (const [k] of cells) top = Math.max(top, xy(k)[1]);
+  const footRows = 1 + Math.max(2, Math.round(top * 0.03));
+  for (const [k] of cells) { const [x, y] = xy(k); if (y <= footRows) { fl = Math.min(fl, x); fr = Math.max(fr, x); } }
   const dx0 = -Math.round((fl + fr + 1) / 2), dy0 = addOutline ? 0 : -1;
   const out = new Map();
   for (const [k, m] of cells) { const [x, y] = xy(k); out.set(spriteKey(x + dx0, y + dy0), m); }
