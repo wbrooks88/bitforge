@@ -255,7 +255,7 @@ const state = {
   name: "Bromli", race: "dwarf", cls: "cleric", outfit: "robe", head: "none", weapon: "hammer", offhand: "shield",
   hair: "short", beard: "long", cape: true,
   colors: { skin: "#d9a07a", hair: "#8a4a22", primary: "#e8e2d0", secondary: "#a8262b", metal: "#a9b0bb", leather: "#6b4428", gem: "#59d0ff", trim: "#e2b440", bone: "#ece3c8", base: "#4a4f5a" },
-  tpl: "a_fighter", mixBody: "a_knight", mixHead: "a_ranger", recolor: {}, scale: "28", baseShape: "round", baseSize: "25", baseH: "4", fit: "normal", spools: "any", artStyle: "flat", facing: "turned", outline: "thick", maxColors: "5", shading: false, backColor: true,
+  tpl: "a_fighter", mixBody: "a_knight", mixHead: "a_ranger", recolor: {}, scale: "28", baseShape: "round", baseSize: "25", baseH: "4", fit: "normal", spools: "any", artStyle: "flat", facing: "turned", outline: "thick", maxColors: "all", shading: false, backColor: true,
 };
 
 /* ---------------- Voxel grid ---------------- */
@@ -2118,11 +2118,15 @@ $("upFile").addEventListener("change", e => {
 });
 $("fromText").addEventListener("click", () => { Object.assign(state, parseText($("desc").value, state)); syncForm(); rebuild(); toast("Built from your description"); });
 $("desc").addEventListener("keydown", e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) $("fromText").click(); });
-const NAMES = ["Bromli", "Kessa", "Varn", "Ilyra", "Thog", "Pip", "Mordecai", "Seraphine", "Grunda", "Ash", "Tamsin", "Orik", "Zyx", "Lark"];
+const NAMES = ["Bromli", "Kessa", "Varn", "Ilyra", "Thog", "Pip", "Mordecai", "Seraphine", "Grunda", "Ash", "Tamsin", "Orik", "Zyx", "Lark",
+  "Brannoc", "Elowen", "Garrick", "Mirela", "Durn", "Faelan", "Hesper", "Korrin", "Liriel", "Magnar", "Nessa", "Osric", "Quill", "Rhosyn",
+  "Sable", "Torvald", "Ulla", "Vex", "Wren", "Yorick", "Zanna", "Aldric", "Bryn", "Corvin", "Dagny", "Edda"];
 const pick = o => { const k = Object.keys(o); return k[Math.floor(Math.random() * k.length)]; };
+const pickOther = (list, cur) => { const opts = list.filter(x => x !== cur); return opts[Math.floor(Math.random() * opts.length)]; }; // never the one showing now
+const newName = () => pickOther(NAMES, state.name);
 $("random").addEventListener("click", () => {
   if (state.tpl !== "builder") {
-    const tp = pick(ART); state.recolor = {}; state.name = NAMES[Math.floor(Math.random() * NAMES.length)];
+    const tp = pickOther(Object.keys(ART), state.tpl); state.recolor = {}; state.name = newName(); state.maxColors = "all"; // a new figure type and name every click, in full color
     const hd = null; // random heroes are always a figure as drawn
     if (hd) { state.tpl = "mix"; state.mixBody = tp; state.mixHead = hd; } else state.tpl = tp;
     state.race = ART[hd || tp].race || state.race;
@@ -2131,10 +2135,10 @@ $("random").addEventListener("click", () => {
     $("desc").value = hd ? `${an} ${nm} with the ${ART_HEAD[hd][5].toLowerCase()} head, named ${state.name}` : `${an} ${nm} named ${state.name}`;
     return;
   }
-  applyClass(state, pick(CLASSES)); applyRace(state, pick(RACES));
+  applyClass(state, pickOther(Object.keys(CLASSES), state.cls)); applyRace(state, pick(RACES)); state.maxColors = "all";
   state.hair = pick(OPTS.hair); if (state.race === "dragonborn") state.hair = "none";
   state.cape = Math.random() < 0.5 || state.cape;
-  state.name = NAMES[Math.floor(Math.random() * NAMES.length)];
+  state.name = newName();
   const hues = Object.values(COLOR_WORDS);
   state.colors.primary = hues[Math.floor(Math.random() * hues.length)];
   state.colors.secondary = hues[Math.floor(Math.random() * hues.length)];
