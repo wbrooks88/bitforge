@@ -2316,10 +2316,29 @@ const NAMES = ["Bromli", "Kessa", "Varn", "Ilyra", "Thog", "Pip", "Mordecai", "S
   "Sable", "Torvald", "Ulla", "Vex", "Wren", "Yorick", "Zanna", "Aldric", "Bryn", "Corvin", "Dagny", "Edda"];
 const pick = o => { const k = Object.keys(o); return k[Math.floor(Math.random() * k.length)]; };
 const pickOther = (list, cur) => { const opts = list.filter(x => x !== cur); return opts[Math.floor(Math.random() * opts.length)]; }; // never the one showing now
-const newName = () => pickOther(NAMES, state.name);
+// Deals a list like a shuffled deck: everything comes up once before anything repeats, and the last few dealt can't lead the next shuffle.
+function dealer(list) {
+  const gap = Math.floor(list.length / 3);
+  let deck = [], recent = [];
+  return cur => {
+    deck = deck.filter(x => x !== cur); // already on screen, so it has had its turn
+    if (!deck.length) {
+      const rest = list.filter(x => x !== cur || recent.includes(x));
+      do {
+        for (let i = rest.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [rest[i], rest[j]] = [rest[j], rest[i]]; }
+      } while (rest.slice(0, gap).some((x, i) => recent.indexOf(x) >= i)); // each stays at least gap clicks away from its last turn
+      deck = rest;
+    }
+    const next = deck.shift();
+    recent = [...recent, next].slice(-gap);
+    return next;
+  };
+}
+const nextFigure = dealer(ART_IDS), nextName = dealer(NAMES);
+const newName = () => nextName(state.name);
 $("random").addEventListener("click", () => {
   if (state.tpl !== "builder") {
-    const tp = pickOther(ART_IDS, state.tpl); state.recolor = {}; state.name = newName(); state.maxColors = "all"; // a new figure type and name every click, in full color
+    const tp = nextFigure(state.tpl); state.recolor = {}; state.name = newName(); state.maxColors = "all"; // a new figure type and name every click, in full color
     const hd = null; // random heroes are always a figure as drawn
     if (hd) { state.tpl = "mix"; state.mixBody = tp; state.mixHead = hd; } else state.tpl = tp;
     state.race = ART[hd || tp].race || state.race;
