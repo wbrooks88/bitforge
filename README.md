@@ -7,14 +7,13 @@ Turn a short description, a hand-drawn pose, or your own pixel art into a flat, 
 - 13 shaded pixel-art figures (9 heroes: fighter, rogue, wizard, cleric, ranger, barbarian, bard, berserker, knight; 4 monsters: skeleton, zombie, cultist, lich), each with its own drawn back view
 - Recolor any figure (metal, cloth, skin and more), image upload (large images are scaled down automatically) and a pixel editor
 - 2.8 mm standees (4.2 mm at 54 mm scale), the same thickness as the tab that clicks into the base: completely flat front and back, with the colors, black lines and background gaps all level with each other and the colors 4 layers deep
-- Click-in base with three fit tolerances and a fit test kit; one tab size per base size, so any base fits any figure of that size
-- Optional real spool colors (Bambu PLA Matte or Basic) so the preview matches what prints
-- Optional printer profiles for Bambu Lab printers with a 0.4 or 0.2 mm nozzle: the 3MF opens in Bambu Studio with the printer, filament and slicing settings already chosen
-- Full spectrum color with Bambu PLA Palette (cyan, magenta, yellow, black, white): every color is a mix of those five spools, and the preview shows the predicted printed colors. Needs Bambu Studio 2.9.1 or newer. These figures print standing on their tab with supports, because the layers only mix on upright walls, so they take much longer than a normal multi-color print
+- Click-in base with three fit tolerances and a fit test kit; one tab size per base size, so any base fits any figure of that size. The base follows the scale: 25 x 4 mm at 28 mm, 32 x 5 mm at 32 mm, 50 x 6 mm at 54 mm, and can be changed after
+- Two ways to print. **Full spectrum, standing up** (the default) mixes every color from five Bambu PLA Palette spools (cyan, magenta, yellow, black, white), and the preview shows the predicted printed colors. It needs Bambu Studio 2.9.1 or newer, and the figure stands on its tab with supports because the layers only mix on upright walls, so it takes much longer. **Lying flat** uses one ordinary spool per color, without supports: 4 or 5 filaments (chosen by hand for each figure), 8, or every color
+- Printer profiles for Bambu Lab printers with a 0.4 or 0.2 mm nozzle (H2C by default): the 3MF opens in Bambu Studio with the printer, filament and slicing settings already chosen. "Any slicer" writes a plain 3MF for lying-flat prints
+- Real spool colors for lying-flat prints (Bambu PLA Matte or Basic), so the preview matches what prints
 - Shaded by default (10 to 15 filaments, 2 or 3 tones per material); the Flat style uses one color per material
 - Printable detail: outlines are at least 2 pixels (0.5 mm) wide and color noise is cleaned up. Set the slicer's wall generator to Arachne so the thin black lines print whole
-- Full color by default (no filament limit); Max colors folds to 8, 5 (tuned), 4, 3 or 2 filaments
 - Random hero goes through every figure in a random order before any repeats, with a new name on every click
-- Exports STL, 3MF (one part per filament for PrusaSlicer, OrcaSlicer and Bambu Studio) and OBJ, at 28, 32 or 54 mm scale
+- Exports 3MF, STL and OBJ (the last two always lie flat, since they can't carry color mixes), at 28, 32 or 54 mm scale
 
 Everything runs in the browser from the single `index.html` file; there is no backend.
