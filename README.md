@@ -4,7 +4,7 @@ Turn a short description, a hand-drawn pose, or your own pixel art into a flat, 
 
 **Use it:** https://wbrooks88.github.io/bitforge/
 
-- 13 shaded pixel-art figures (9 heroes: fighter, rogue, wizard, cleric, ranger, barbarian, bard, berserker, knight; 4 monsters: skeleton, zombie, cultist, lich), each with its own drawn back view
+- 14 shaded pixel-art figures (10 heroes: fighter, rogue, wizard, cleric, ranger, barbarian, bard, berserker, knight, blue dragonborn; 4 monsters: skeleton, zombie, cultist, lich), each with its own drawn back view
 - Recolor any figure (metal, cloth, skin and more), image upload (large images are scaled down automatically) and a pixel editor
 - 2.8 mm standees (4.2 mm at 54 mm scale), the same thickness as the tab that clicks into the base: completely flat front and back, with the colors, black lines and background gaps all level with each other and the colors 4 layers deep
 - Click-in base with three fit tolerances and a fit test kit; one tab size per base size, so any base fits any figure of that size. The base follows the scale: 25 x 4 mm at 28 mm, 32 x 5 mm at 32 mm, 50 x 6 mm at 54 mm, and can be changed after
