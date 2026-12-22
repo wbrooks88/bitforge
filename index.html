@@ -177,10 +177,13 @@ dialog.editor::backdrop { background: rgba(10, 12, 18, 0.55); }
         <label class="f">Outline<select id="outline"><option value="thick">Bold (2 pixels)</option><option value="thin">Thin (1 pixel)</option></select></label>
         <label class="f">Detail<select id="detail"><option value="hd">HD art</option><option value="standard">Classic</option></select></label>
         <label class="f">Art style<select id="artStyle"><option value="shaded">Shaded (as drawn)</option><option value="flat">Flat (fewer filaments)</option></select></label>
-        <label class="f">Spool colors<select id="spools"><option value="any">As designed</option><option value="matte">Bambu PLA Matte</option><option value="basic">Bambu PLA Basic</option></select></label>
+        <label class="f">Spool colors<select id="spools"><option value="any">As designed</option><option value="matte">Bambu PLA Matte</option><option value="basic">Bambu PLA Basic</option><option value="palette">Bambu PLA Palette (CMYKW, full spectrum)</option></select></label>
+        <label class="f">Printer profile<select id="printer"><option value="any">Any slicer (no profile)</option></select></label>
+        <label class="f">Nozzle<select id="nozzle"><option value="0.4">0.4 mm</option><option value="0.2">0.2 mm (finer pixels, slower)</option></select></label>
         <label class="f">Click fit<select id="fit"><option value="tight">Tight (0.10mm)</option><option value="normal">Normal (0.15mm)</option><option value="loose">Loose (0.25mm)</option></select></label>
       </div>
-      <p class="hint">Minis are flat pixel standees, 4 mm thick: a black plate with the colors and black line work level on both faces, and the black fill between the legs set a little lower so the character stands out. In the slicer, set Wall generator to Arachne so the thin black lines print whole. Print the figure lying on its back (colors change only in the bottom and top layers), then click its tab into the slot in the base. Every figure has the same tab for its base size, so bases are interchangeable. Spool colors snaps the colors to real Bambu spools so the preview matches the print. Files are in millimetres, Z up; 3MF and OBJ keep colors for multi-material printers.</p>
+      <p class="hint" id="profileHint" hidden></p>
+      <p class="hint">Minis are flat pixel standees, 4 mm thick: a black plate with the colors and black line work level on both faces, and the black fill between the legs set a little lower so the character stands out. In the slicer, set Wall generator to Arachne so the thin black lines print whole. <span id="layFlat">Print the figure lying on its back (colors change only in the bottom and top layers), then click its tab into the slot in the base.</span> Every figure has the same tab for its base size, so bases are interchangeable. Spool colors snaps the colors to real Bambu spools so the preview matches the print. Files are in millimetres, Z up; 3MF and OBJ keep colors for multi-material printers.</p>
     </section>
   </aside>
 
@@ -256,7 +259,7 @@ const state = {
   name: "Bromli", race: "dwarf", cls: "cleric", outfit: "robe", head: "none", weapon: "hammer", offhand: "shield",
   hair: "short", beard: "long", cape: true,
   colors: { skin: "#d9a07a", hair: "#8a4a22", primary: "#e8e2d0", secondary: "#a8262b", metal: "#a9b0bb", leather: "#6b4428", gem: "#59d0ff", trim: "#e2b440", bone: "#ece3c8", base: "#141318" },
-  tpl: "a_fighter", mixBody: "a_knight", mixHead: "a_ranger", recolor: {}, scale: "28", baseShape: "round", baseSize: "25", baseH: "4", fit: "normal", spools: "any", artStyle: "shaded", detail: "hd", facing: "turned", outline: "thick", maxColors: "all", shading: false, backColor: true,
+  tpl: "a_fighter", mixBody: "a_knight", mixHead: "a_ranger", recolor: {}, scale: "28", baseShape: "round", baseSize: "25", baseH: "4", fit: "normal", spools: "any", printer: "any", nozzle: "0.4", artStyle: "shaded", detail: "hd", facing: "turned", outline: "thick", maxColors: "all", shading: false, backColor: true,
 };
 
 /* ---------------- Voxel grid ---------------- */
@@ -1649,7 +1652,7 @@ function buildParts(s) {
   let colorMap = null;
   const pseudo = { triColor: [...sp.pix.values(), ...(bsp ? bsp.pix.values() : [])] };
   if (s.maxColors && s.maxColors !== "all" && !(TEMPLATES[s.tpl] && s.maxColors === "5")) colorMap = limitColors(pseudo, Number(s.maxColors));
-  if (SPOOL_LINES[s.spools]) colorMap = mergeSameColors(pseudo, colorMap); // shades that land on the same spool become one filament
+  if (SPOOL_LINES[s.spools] || s.spools === "palette") colorMap = mergeSameColors(pseudo, colorMap); // shades that land on the same spool become one filament
   if (colorMap) for (const P of [sp, bsp]) if (P) for (const [k, m] of P.pix) P.pix.set(k, colorMap.get(m) || m);
   if (ART[s.tpl] && !(s.artStyle === "shaded" && ART[artParts(s).body].mat)) { cleanSpecks(sp.pix); if (bsp) cleanSpecks(bsp.pix); }
   const minX = Math.min(sp.minX, -n), maxX = Math.max(sp.maxX, n - 1);
@@ -1732,6 +1735,51 @@ function nearestSpool(hex, line) {
   }
   return spoolMemo[key] = best;
 }
+/* Bambu PLA Palette: five spools (cyan, magenta, yellow, black, white) that Bambu Studio mixes by splitting
+   every layer into thin sublayers. mixRgb predicts the printed color: a Yule-Nielsen halftone model whose
+   constants were fitted to Bambu's 290 published swatch measurements (average error about 4 dE76, worst 13). */
+const PALETTE = [["Cyan", "#0090da"], ["Magenta", "#e24585"], ["Yellow", "#fce300"], ["Black", "#000000"], ["White", "#ffffff"]].map(([name, hex]) => ({ name, hex }));
+const MIX_BASE = [[0.0052, 0.2183, 0.4665], [0.5497, 0.0512, 0.1485], [0.8765, 0.5928, 0.0104], [0.0415, 0.0414, 0.0461], [0.8803, 0.8683, 0.9372]];
+const MIX_POWER = [[5.55, 1.657, 1.474], [2.939, 6.48, 6.034], [1.307, 1.705, 7.895], [6.135, 3.583, 5.528], [1, 1, 1]], MIX_N = [1.208, 1.703, 1.201];
+function mixRgb(parts) { // [[spool index, percent], ...] -> "#rrggbb"
+  return "#" + [0, 1, 2].map(ch => {
+    let a = 0, w = 0;
+    for (const [i, pc] of parts) { const k = pc * MIX_POWER[i][ch]; w += k; a += k * MIX_BASE[i][ch] ** (1 / MIX_N[ch]); }
+    const v = (a / w) ** MIX_N[ch];
+    return Math.round(255 * Math.min(1, v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)).toString(16).padStart(2, "0");
+  }).join("");
+}
+/* Smallest share of a mix. 15% is the edge of Bambu's measurements, and of a 0.12 mm layer (0.2 nozzle) it is already a 0.018 mm film. */
+const MIX_MIN = 15, mixMemo = {};
+let mixAll = null;
+function mixList() {
+  if (mixAll) return mixAll;
+  const lo = MIX_MIN, out = PALETTE.map((sp, i) => ({ parts: [[i, 100]], hex: sp.hex, lab: hexLab(mixRgb([[i, 100]])), cost: 0 }));
+  const add = (parts, cost) => { const hex = mixRgb(parts); out.push({ parts, hex, lab: hexLab(hex), cost }); };
+  for (let i = 0; i < 5; i++) for (let j = i + 1; j < 5; j++) {
+    for (let a = lo; a <= 100 - lo; a += 5) add([[i, a], [j, 100 - a]], 0.5);
+    for (let k = j + 1; k < 5; k++) for (let a = lo; a <= 100 - 2 * lo; a += 5) for (let b = lo; b <= 100 - a - lo; b += 5) add([[i, a], [j, b], [k, 100 - a - b]], 1.5); // a third spool means more swaps in every layer
+  }
+  return mixAll = out;
+}
+/* CIEDE2000 color difference. Plain Lab distance trades hue for strength, which turned the heroes' blues purple-gray. */
+function dE00([L1, a1, b1], [L2, a2, b2]) {
+  const R = Math.PI / 180, g = c => Math.sqrt(c ** 7 / (c ** 7 + 25 ** 7)), k = 1.5 - 0.5 * g((Math.hypot(a1, b1) + Math.hypot(a2, b2)) / 2);
+  const C1 = Math.hypot(a1 * k, b1), C2 = Math.hypot(a2 * k, b2), h1 = Math.atan2(b1, a1 * k) / R;
+  let dh = C1 * C2 ? Math.atan2(b2, a2 * k) / R - h1 : 0; dh -= 360 * Math.round(dh / 360);
+  const L = (L1 + L2) / 2, C = (C1 + C2) / 2, h = (h1 + dh / 2 + 360) % 360, dH = 2 * Math.sqrt(C1 * C2) * Math.sin(dh / 2 * R);
+  const T = 1 - 0.17 * Math.cos((h - 30) * R) + 0.24 * Math.cos(2 * h * R) + 0.32 * Math.cos((3 * h + 6) * R) - 0.2 * Math.cos((4 * h - 63) * R);
+  const l = (L2 - L1) / (1 + 0.015 * (L - 50) ** 2 / Math.sqrt(20 + (L - 50) ** 2)), c = (C2 - C1) / (1 + 0.045 * C), H = dH / (1 + 0.015 * C * T);
+  return Math.sqrt(Math.max(0, l * l + c * c + H * H - 2 * g(C) * Math.sin(60 * Math.exp(-(((h - 275) / 25) ** 2)) * R) * c * H));
+}
+function paletteMix(hex) {
+  if (mixMemo[hex]) return mixMemo[hex];
+  const a = hexLab(hex); let best = null, bd = 1e9;
+  for (const m of mixList()) { const d = dE00(a, m.lab) + m.cost; if (d < bd) { bd = d; best = m; } }
+  return mixMemo[hex] = best;
+}
+function paletteSpool(hex) { return PALETTE[mixList().slice(0, 5).map((m, i) => [Math.hypot(...hexLab(hex).map((v, k) => v - m.lab[k])), i]).sort((p, q) => p[0] - q[0])[0][1]]; }
+const mixLabel = m => m.parts.map(([i, pc]) => (m.parts.length > 1 ? pc + "% " : "") + PALETTE[i].name.toLowerCase()).join(" + ");
 function mergeSameColors(mesh, map) {
   const first = new Map(), m2 = new Map();
   for (const c of new Set(mesh.triColor)) {
@@ -1764,24 +1812,28 @@ function limitColors(mesh, n) {
   return map;
 }
 
-/* Printer space (mm, Z up). Flat-back figures lie on their back; the base sits upright beside them. */
+/* Printer space (mm, Z up). Flat-back figures lie on their back; the base sits upright beside them.
+   Full-spectrum figures stand on their tab instead: colors mix between stacked layers, so they only show on
+   upright walls. Lying down, each face would show just the last spool printed. */
+const standing = () => state.spools === "palette";
 function printObjects(parts) {
   const out = [];
   const bbox = P => { const b = [1e9, -1e9, 1e9, -1e9, 1e9, -1e9]; for (let i = 0; i < P.length; i += 3) for (let a = 0; a < 3; a++) { b[a * 2] = Math.min(b[a * 2], P[i + a]); b[a * 2 + 1] = Math.max(b[a * 2 + 1], P[i + a]); } return b; };
   const V = parts.fig.verts, P = new Float32Array(V.length);
   for (let i = 0; i < V.length; i += 3) {
-    if (parts.flat) { P[i] = V[i]; P[i + 1] = V[i + 1]; P[i + 2] = V[i + 2]; }
+    if (parts.flat && !standing()) { P[i] = V[i]; P[i + 1] = V[i + 1]; P[i + 2] = V[i + 2]; }
     else { P[i] = V[i]; P[i + 1] = -V[i + 2]; P[i + 2] = V[i + 1]; }
   }
   let fb = bbox(P);
   const fy = (fb[2] + fb[3]) / 2, zShift = fb[4];
   for (let i = 0; i < P.length; i += 3) { P[i + 1] -= fy; P[i + 2] -= fb[4]; }
   fb = bbox(P);
-  out.push({ name: "figure", P, mesh: parts.fig, colors: figureColorParts(parts, fy, zShift) });
+  const toPrint = standing() ? (x, y, z) => [x, -z - fy, y - zShift] : (x, y, z) => [x, y - fy, z - zShift];
+  out.push({ name: "figure", P, mesh: parts.fig, colors: figureColorParts(parts, toPrint) });
   if (parts.base) {
     const BV = parts.base.verts, Q = new Float32Array(BV.length);
     let minX = 1e9; for (let i = 0; i < BV.length; i += 3) minX = Math.min(minX, BV[i]);
-    for (let i = 0; i < BV.length; i += 3) { Q[i] = BV[i] - minX + fb[1] + 5; Q[i + 1] = -BV[i + 2]; Q[i + 2] = BV[i + 1] + parts.bh; }
+    for (let i = 0; i < BV.length; i += 3) { Q[i] = BV[i] - minX + fb[1] + (standing() ? 14 : 5); Q[i + 1] = -BV[i + 2]; Q[i + 2] = BV[i + 1] + parts.bh; }
     out.push({ name: "base", P: Q, mesh: parts.base });
   }
   return out;
@@ -1810,7 +1862,7 @@ function fixDiagonals(M) {
   }
 }
 /* One closed mesh per filament color, in print space, so any slicer can assign a filament to each part. */
-function figureColorParts(parts, fy, zShift) {
+function figureColorParts(parts, toPrint) {
   if (!parts.figGrid) return null;
   const { G, xs, ys, zs } = parts.figGrid, map = parts.colorMap;
   const M = new Grid(1);
@@ -1823,7 +1875,7 @@ function figureColorParts(parts, fy, zShift) {
     const remap = new Map(), verts = [], tris = [];
     for (const t of list) for (let k = 0; k < 3; k++) {
       const v = m.tris[t * 3 + k]; let i = remap.get(v);
-      if (i === undefined) { i = verts.length / 3; remap.set(v, i); verts.push(m.verts[v * 3], m.verts[v * 3 + 1] - fy, m.verts[v * 3 + 2] - zShift); }
+      if (i === undefined) { i = verts.length / 3; remap.set(v, i); verts.push(...toPrint(m.verts[v * 3], m.verts[v * 3 + 1], m.verts[v * 3 + 2])); }
       tris.push(i);
     }
     out.push({ slot: c, P: new Float32Array(verts), mesh: { verts, tris, triColor: tris.filter((_, i) => i % 3 === 0).map(() => c) } });
@@ -1904,6 +1956,99 @@ function threeMF(objs, colorOf, title) {
   const ct = `<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="config" ContentType="text/xml"/></Types>`;
   const rels = `<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>`;
   return zip([["[Content_Types].xml", ct], ["_rels/.rels", rels], ["3D/3dmodel.model", parts.join("")], ["Metadata/Slic3r_PE_model.config", cfg.join("")]]);
+}
+/* ---------------- Bambu Studio projects ----------------
+   A project 3MF names Bambu's own printer, process and filament presets plus the few settings we change; Studio
+   fills in the rest from the presets it ships with. It only reads settings from files marked as its own, so the
+   Application line has to say BambuStudio-<version>. Checked against the 2.9.1 source. */
+const BAMBU = { // code: [printer name, bed center x, y, filament suffix at 0.4 for Palette / Matte / Basic, code for process and 0.2 filament presets]
+  H2C: ["H2C", 175, 160], H2D: ["H2D", 175, 160], H2DP: ["H2D Pro", 175, 160], H3C: ["H3C", 165, 160], H2S: ["H2S", 170, 160],
+  X2D: ["X2D", 128, 128, ["X2D 0.4 nozzle", "X2D 0.4 nozzle", "X2D 0.4 nozzle"]], P2S: ["P2S", 128, 128],
+  P1S: ["P1S", 128, 128, ["P1S 0.4 nozzle", "P1S 0.4 nozzle", "P1S 0.4 nozzle"], "X1C"], X1C: ["X1 Carbon", 128, 128, ["X1C 0.4 nozzle", "X1C", "X1C"]],
+  A1: ["A1", 128, 128, ["A1 0.4 nozzle", "A1", "A1"]], A1M: ["A1 mini", 90, 90, ["A1M 0.4 nozzle", "A1M", "A1M"]],
+};
+function bambuPresets(s) {
+  const [name, , , fil, alt] = BAMBU[s.printer], fine = s.nozzle === "0.2", code = alt || s.printer, line = s.spools === "palette" ? 0 : s.spools === "basic" ? 2 : 1;
+  return {
+    printer: `Bambu Lab ${name} ${s.nozzle} nozzle`,
+    process: fine ? `0.10mm Standard @BBL ${code} 0.2 nozzle` : `0.20mm Standard @BBL ${code}`,
+    filament: `Bambu PLA ${["Palette", "Matte", "Basic"][line]} @BBL ${fine ? code + " 0.2 nozzle" : fil ? fil[line] : s.printer}`,
+  };
+}
+/* Filament slots: real spools first, then (Palette only) one mixed slot per blended color. */
+function bambuFilaments(s, slots) {
+  const at = new Map();
+  if (s.spools !== "palette") {
+    const list = [...slots].sort((a, b) => (b === "ink") - (a === "ink"));
+    list.forEach((sl, i) => at.set(sl, i + 1));
+    return { at, spools: list.map(colorOf), mixes: [] };
+  }
+  const mixes = [], ids = new Map();
+  for (const sl of slots) {
+    if (sl === "ink") { at.set(sl, 4); continue; }
+    if (/^(base2?|tab)$/.test(sl)) { at.set(sl, PALETTE.indexOf(paletteSpool(colorOf0(sl))) + 1); continue; }
+    const m = paletteMix(colorOf0(sl));
+    if (m.parts.length === 1) { at.set(sl, m.parts[0][0] + 1); continue; }
+    if (!ids.has(m)) { mixes.push(m); ids.set(m, PALETTE.length + mixes.length); }
+    at.set(sl, ids.get(m));
+  }
+  return { at, spools: PALETTE.map(p => p.hex), mixes };
+}
+function bambuProject(objs, title, s) {
+  const pre = bambuPresets(s), mix = s.spools === "palette", [, cx, cy] = BAMBU[s.printer];
+  const bodies = objs.map(o => ({ name: o.name, vols: o.colors && o.colors.length ? o.colors : [{ slot: o.mesh.triColor[0], P: o.P, mesh: o.mesh }] }));
+  const F = bambuFilaments(s, new Set(bodies.flatMap(b => b.vols.map(v => v.slot)))), nS = F.spools.length, n = nS + F.mixes.length;
+  const esc = t => t.replace(/[<>&"]/g, c => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c]));
+  // everything keeps its place relative to the others, centered on the plate
+  const b = [1e9, -1e9, 1e9, -1e9]; for (const o of objs) for (let i = 0; i < o.P.length; i += 3) { b[0] = Math.min(b[0], o.P[i]); b[1] = Math.max(b[1], o.P[i]); b[2] = Math.min(b[2], o.P[i + 1]); b[3] = Math.max(b[3], o.P[i + 1]); }
+  const tx = cx - (b[0] + b[1]) / 2, ty = cy - (b[2] + b[3]) / 2;
+  const model = [`<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021">\n<metadata name="Application">BambuStudio-02.09.01.70</metadata>\n<metadata name="BambuStudio:3mfVersion">1</metadata>\n<metadata name="Title">${esc(title)}</metadata>\n<metadata name="Description">Made with Bitforge Mini Maker</metadata>\n<resources>\n`];
+  const cfg = [`<?xml version="1.0" encoding="UTF-8"?>\n<config>\n`], items = [], inst = [];
+  let id = 0;
+  for (const body of bodies) {
+    const comps = [], partCfg = [];
+    for (const v of body.vols) {
+      id++; comps.push(`<component objectid="${id}" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>`);
+      model.push(`<object id="${id}" type="model">\n<mesh>\n<vertices>\n`);
+      for (let i = 0; i < v.P.length; i += 3) model.push(`<vertex x="${f4(v.P[i])}" y="${f4(v.P[i + 1])}" z="${f4(v.P[i + 2])}"/>\n`);
+      model.push(`</vertices>\n<triangles>\n`);
+      for (let t = 0; t < v.mesh.tris.length; t += 3) model.push(`<triangle v1="${v.mesh.tris[t]}" v2="${v.mesh.tris[t + 1]}" v3="${v.mesh.tris[t + 2]}"/>\n`);
+      model.push(`</triangles>\n</mesh>\n</object>\n`);
+      const k = F.at.get(v.slot), label = body.name !== "figure" ? body.name : k > nS ? mixLabel(F.mixes[k - nS - 1]) : mix ? PALETTE[k - 1].name.toLowerCase() : colorName(v.slot);
+      partCfg.push(`<part id="${id}" subtype="normal_part">\n<metadata key="name" value="${esc(label)}"/>\n<metadata key="extruder" value="${k}"/>\n</part>\n`);
+    }
+    id++;
+    model.push(`<object id="${id}" type="model">\n<components>\n${comps.join("\n")}\n</components>\n</object>\n`);
+    items.push(`<item objectid="${id}" transform="1 0 0 0 1 0 0 0 1 ${f4(tx)} ${f4(ty)} 0" printable="1"/>`);
+    cfg.push(`<object id="${id}">\n<metadata key="name" value="${esc(title + " " + body.name)}"/>\n<metadata key="extruder" value="${F.at.get(body.vols[0].slot)}"/>\n${partCfg.join("")}</object>\n`);
+    inst.push(`<model_instance>\n<metadata key="object_id" value="${id}"/>\n<metadata key="instance_id" value="0"/>\n</model_instance>\n`);
+  }
+  model.push(`</resources>\n<build>\n${items.join("\n")}\n</build>\n</model>\n`);
+  cfg.push(`<plate>\n<metadata key="plater_id" value="1"/>\n<metadata key="plater_name" value=""/>\n<metadata key="locked" value="false"/>\n${inst.join("")}</plate>\n</config>\n`);
+  // what we change from Bambu's preset
+  const change = { wall_generator: "arachne", sparse_infill_density: "100%", sparse_infill_pattern: "zig-zag" };
+  if (mix) Object.assign(change, { enable_mixed_color_sublayer: "1", enable_support: "1", support_type: "tree(auto)", support_filament: "4", support_interface_filament: "4", brim_type: "outer_only", brim_width: "5" });
+  if (mix && s.nozzle === "0.2") change.layer_height = "0.12"; // Bambu's thickest usual layer for this nozzle, so the thinnest share still prints
+  const each = f => Array.from({ length: n }, (_, i) => f(i)), hexes = [...F.spools, ...F.mixes.map(m => m.hex)].map(h => h.toUpperCase());
+  const labs = hexes.map(h => hexLab(h)), heads = /^(H2C|H2D|H2DP|X2D)$/.test(s.printer) ? 2 : 1;
+  const settings = {
+    version: "02.09.01.70", name: "project_settings", from: "project",
+    printer_settings_id: pre.printer, print_settings_id: pre.process, filament_settings_id: each(() => pre.filament),
+    ...change, different_settings_to_system: [Object.keys(change).join(";"), ...each(() => ""), ""], inherits_group: each(() => "").concat("", ""),
+    // purge between colors: more when going lighter or changing hue (only used when two spools share a nozzle)
+    flush_multiplier: Array(heads).fill("1"), flush_volumes_vector: Array(2 * n).fill("140"), flush_volumes_matrix: Array.from({ length: heads }, () => labs.flatMap(p => labs.map(q => String(p === q ? 0 : Math.round(Math.min(900, 120 + 6 * Math.max(0, q[0] - p[0]) + 2 * Math.hypot(p[1] - q[1], p[2] - q[2]))))))).flat(),
+    filament_colour: hexes, filament_multi_colour: hexes, filament_colour_type: each(() => "1"), filament_map: each(() => "1"), filament_volume_map: each(() => "0"), filament_nozzle_map: each(() => "0"),
+    wipe_tower_x: [String(cx - 30)], wipe_tower_y: [String(cy + 30)],
+  };
+  if (mix) Object.assign(settings, {
+    filament_is_mixed: each(i => i < nS ? "0" : "1"),
+    filament_mixed_components: each(i => i < nS ? "" : F.mixes[i - nS].parts.map(p => p[0] + 1).join(",")),
+    filament_mixed_sublayer_ratios: each(i => i < nS ? "" : F.mixes[i - nS].parts.map(p => (p[1] / 100).toFixed(2)).join(",")),
+    filament_mixed_gradient: each(() => "0"), filament_mixed_gradient_range: each(() => ""), filament_mixed_gradient_curve: each(() => ""), filament_mixed_gradient_per_part: each(() => "0"),
+  });
+  const ct = `<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="config" ContentType="text/xml"/></Types>`;
+  const rels = `<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>`;
+  return zip([["[Content_Types].xml", ct], ["_rels/.rels", rels], ["3D/3dmodel.model", model.join("")], ["Metadata/model_settings.config", cfg.join("")], ["Metadata/project_settings.config", JSON.stringify(settings, null, 1)]]);
 }
 /* Minimal store-only ZIP writer */
 const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
@@ -2074,6 +2219,7 @@ fillSelect($("race"), RACES); fillSelect($("cls"), CLASSES);
   $("tpl").innerHTML = agrp("Heroes", arts.filter(k => !ART[k].monster)) + agrp("Monsters", arts.filter(k => ART[k].monster)) +
     `<optgroup label="Other"><option value="upload">Upload your own pixel art</option><option value="custom" disabled>Your edited figure</option></optgroup>`;
 }
+$("printer").insertAdjacentHTML("beforeend", Object.entries(BAMBU).map(([k, v]) => `<option value="${k}">Bambu Lab ${v[0]}</option>`).join(""));
 function updateMode() {
   const T = TEMPLATES[state.tpl];
   $("builderFields").hidden = state.tpl !== "builder";
@@ -2108,17 +2254,28 @@ function fillMixHeads() {
 }
 function syncForm() {
   $("name").value = state.name; fillMixHeads();
-  for (const k of ["tpl", "race", "cls", "outfit", "head", "weapon", "offhand", "hair", "beard", "scale", "baseShape", "baseSize", "baseH", "fit", "spools", "artStyle", "detail", "facing", "outline", "maxColors", "mixBody", "mixHead"]) $(k).value = state[k] ?? $(k).options[0].value;
-  updateMode();
+  for (const k of ["tpl", "race", "cls", "outfit", "head", "weapon", "offhand", "hair", "beard", "scale", "baseShape", "baseSize", "baseH", "fit", "spools", "printer", "nozzle", "artStyle", "detail", "facing", "outline", "maxColors", "mixBody", "mixHead"]) $(k).value = state[k] ?? $(k).options[0].value;
+  updateMode(); showProfile();
   $("cape").checked = state.cape; $("shading").checked = state.shading; $("backColor").checked = state.backColor;
   for (const [k] of COLOR_SLOTS) $("c_" + k).value = state.colors[k];
   $("offhand").disabled = state.weapon === "bow";
 }
+function showProfile() {
+  const on = !!BAMBU[state.printer], mix = state.spools === "palette", h = $("profileHint");
+  $("nozzle").disabled = !on; h.hidden = !on;
+  $("layFlat").hidden = mix; // full spectrum figures print standing
+  if (!on) return;
+  const pre = bambuPresets(state);
+  h.textContent = mix
+    ? `Full spectrum: the 3MF opens in Bambu Studio 2.9.1 or newer with five Palette spools and every color mixed from them. The figure prints standing on its tab with supports, because layers only mix on upright walls; lying flat, each face would come out in one spool's color. The preview shows the predicted printed colors, which are softer than the originals. Presets: ${pre.process}, ${pre.filament}.`
+    : `The 3MF opens in Bambu Studio with the settings in place: ${pre.process}, Arachne walls, solid infill, one ${state.spools === "basic" ? "PLA Basic" : "PLA Matte"} spool per color.`;
+}
 function readForm() {
   state.name = $("name").value.trim() || "Hero";
-  for (const k of ["outfit", "head", "weapon", "offhand", "hair", "beard", "scale", "baseShape", "baseSize", "baseH", "fit", "spools", "artStyle", "detail", "facing", "outline", "maxColors", "mixBody", "mixHead"]) state[k] = $(k).value;
+  for (const k of ["outfit", "head", "weapon", "offhand", "hair", "beard", "scale", "baseShape", "baseSize", "baseH", "fit", "spools", "printer", "nozzle", "artStyle", "detail", "facing", "outline", "maxColors", "mixBody", "mixHead"]) state[k] = $(k).value;
   state.cape = $("cape").checked; state.shading = $("shading").checked; state.backColor = $("backColor").checked;
   for (const [k] of COLOR_SLOTS) state.colors[k] = $("c_" + k).value;
+  showProfile();
 }
 document.querySelector(".rail").addEventListener("input", e => {
   const id = e.target.id;
@@ -2126,7 +2283,12 @@ document.querySelector(".rail").addEventListener("input", e => {
   if (id === "tpl") { const prev = state.tpl; readForm(); state.tpl = e.target.value; if (state.tpl === "mix") state.tpl = ART[prev] ? prev : "a_fighter"; if (TEMPLATES[state.tpl]) applyTemplate(state, state.tpl); if (state.tpl === "upload" && !upload) toast("Choose a PNG of your pixel art"); syncForm(); }
   else if (id === "race") { readForm(); applyRace(state, e.target.value); syncForm(); }
   else if (id === "cls") { readForm(); applyClass(state, e.target.value); syncForm(); }
-  else readForm();
+  else {
+    // mixing needs a Bambu printer profile, so choosing one side of the pair keeps the other in step
+    if (id === "spools" && e.target.value === "palette" && $("printer").value === "any") $("printer").value = "H2C";
+    if (id === "printer" && e.target.value === "any" && $("spools").value === "palette") $("spools").value = "any";
+    readForm();
+  }
   if (state.weapon === "bow") state.offhand = "none";
   syncForm(); rebuild();
 });
@@ -2197,6 +2359,7 @@ function hexRgb(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255
 function shade(hex, f) { const [r, g, b] = hexRgb(hex); const d = v => Math.max(0, Math.min(255, Math.round(v * f))).toString(16).padStart(2, "0"); return "#" + d(r) + d(g) + d(b); }
 function colorOf(slot) {
   const c = colorOf0(slot);
+  if (state.spools === "palette") return slot === "ink" ? c : slot === "base" || slot === "base2" || slot === "tab" ? paletteSpool(c).hex : paletteMix(c).hex; // the base prints flat, where layers can't mix, so it gets one spool
   return slot === "ink" || !SPOOL_LINES[state.spools] ? c : nearestSpool(c, state.spools).hex;
 }
 function colorOf0(slot) {
@@ -2267,7 +2430,15 @@ function rebuild() {
     ["Colors", `${new Set(parts.fig.triColor.map(colorOf)).size} on figure`], ["Pixel", parts.vf.toFixed(2) + " mm"], ["Thickness", `${(parts.Tp + parts.Rz).toFixed(1)} mm`], ["Spools", spoolList(parts).join(", ")], ["Triangles", (nt / 3).toLocaleString()], ["Build", (performance.now() - t0).toFixed(0) + " ms"],
   ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
 }
-function spoolList(parts) { // the figure's filaments as real spools: the chosen line, else the nearest Matte spool
+function spoolList(parts) {
+  if (state.spools === "palette") { // only the spools this figure's mixes actually use
+    const used = new Set(parts.base ? [paletteSpool(state.colors.base)] : []);
+    for (const c of new Set(parts.fig.triColor)) for (const [i] of c === "ink" ? [[3]] : paletteMix(colorOf0(c)).parts) used.add(PALETTE[i]);
+    return PALETTE.filter(p => used.has(p)).map(p => p.name);
+  }
+  return spoolsOf(parts);
+}
+function spoolsOf(parts) { // the figure's filaments as real spools: the chosen line, else the nearest Matte spool
   const line = SPOOL_LINES[state.spools] ? state.spools : "matte", tag = SPOOL_LINES[state.spools] ? "" : "~";
   const cols = [...new Set(parts.fig.triColor)].sort((a, b) => (b === "ink") - (a === "ink"));
   return [...new Set(cols.map(c => c === "ink" ? "Black" : tag + nearestSpool(colorOf(c), line).name))];
@@ -2296,7 +2467,7 @@ function buildFiles(which) {
   const files = [];
   if (which.includes("stl")) for (const o of objs) files.push([`${base}-${o.name}.stl`, stlBinary(o.P, o.mesh.tris)]);
   if (which.includes("stl")) for (const o of objs) if (o.colors && o.colors.length > 1) o.colors.forEach((c, i) => files.push([`${base}-figure-by-color/${i + 1}-${colorName(c.slot).replace(/[^a-z0-9]+/gi, "")}.stl`, stlBinary(c.P, c.mesh.tris)]));
-  if (which.includes("3mf")) files.push([base + ".3mf", threeMF(objs, colorOf, state.name)]);
+  if (which.includes("3mf")) files.push(BAMBU[state.printer] ? [`${base}-${state.printer}-${state.nozzle}${state.spools === "palette" ? "-full-spectrum" : ""}.3mf`, bambuProject(objs, state.name, state)] : [base + ".3mf", threeMF(objs, colorOf, state.name)]);
   if (which.includes("obj")) { const o = objFiles(objs, colorOf, base); files.push([base + ".obj", o.obj], [base + ".mtl", o.mtl]); }
   return { files, base };
 }
@@ -2317,14 +2488,15 @@ async function deliver(name, bytes) {
 async function exportFormat(which) {
   const { files, base } = buildFiles(which);
   if (inViewer || files.length > 1) {
+    const mix = state.spools === "palette", prof = BAMBU[state.printer] && bambuPresets(state);
     const readme = [
       `${state.name} - Bitforge voxel mini`,
       `Scale ${state.scale}mm, voxel ${current.vf.toFixed(3)} mm. Units: millimetres, Z up, parts sit on Z = 0.`,
-      `Figure: flat pixel standee, ${(current.Tp + current.Rz).toFixed(1)} mm thick, black inside, flat faces with the colors 0.8 mm deep so light colors cover the black, background fill 0.8 mm lower than the figure. Already laid on its back for printing. ${current.backColor ? "The back face is colored too (bottom 4 layers), so color changes happen only in the first and last layers." : "For multi-color printing, the color changes only happen in the top layers."}`,
-      `Spools (${SPOOL_LINES[state.spools] ? SPOOL_LINES[state.spools].label : "nearest Bambu PLA Matte; colors as designed"}), filament 1, 2, 3...: ${spoolList(current).join(", ")}.`,
+      `Figure: flat pixel standee, ${(current.Tp + current.Rz).toFixed(1)} mm thick, black inside, flat faces with the colors 0.8 mm deep so light colors cover the black, background fill 0.8 mm lower than the figure. ${mix ? "Already standing on its tab for printing." : "Already laid on its back for printing."} ${mix ? "Every face is upright, which is what lets the layers mix." : current.backColor ? "The back face is colored too (bottom 4 layers), so color changes happen only in the first and last layers." : "For multi-color printing, the color changes only happen in the top layers."}`,
+      ...(mix ? [`Full spectrum: load Bambu PLA Palette cyan, magenta, yellow, black and white as filaments 1 to 5 (this figure uses ${spoolList(current).join(", ")}). The later filaments are mixes Bambu Studio makes from those five. STL, OBJ and the figure-by-color parts can't carry the mixes; use the .3mf.`] : [`Spools (${SPOOL_LINES[state.spools] ? SPOOL_LINES[state.spools].label : "nearest Bambu PLA Matte; colors as designed"}), filament 1, 2, 3...: ${spoolList(current).join(", ")}.`]),
       current.base ? `Base: ${state.baseSize}mm ${state.baseShape}, ${state.baseH}mm tall. Push the figure's tab (${tabWidth(state.baseSize)} mm wide, the same on every figure for this base size) into the slot until the ridge clicks into the groove. Fit gap ${current.fit} mm per side; choose Tight or Loose if your printer runs fat or thin.` : `No base.`,
-      `Multi-color: the .3mf opens in PrusaSlicer, OrcaSlicer and Bambu Studio as one figure made of one part per color, already set to filament 1 (black), 2, 3... in the order listed in the figure-by-color folder. Match those filament slots to your spools. The figure-by-color STLs are the same parts for any other slicer: load them together as one multi-part object.`,
-      `Suggested slicer settings: 0.4 mm nozzle, 0.2 mm layers (colors are 4 layers deep), 100% infill, wall generator set to Arachne (it keeps the thin black lines and outline whole; Classic drops parts of them), no supports, figure flat on the bed as exported.`,
+      prof ? `Multi-color: the .3mf is a Bambu Studio project for ${prof.printer}, preset ${prof.process}, filament ${prof.filament}.${mix ? " It needs Bambu Studio 2.9.1 or newer." : ""}` : `Multi-color: the .3mf opens in PrusaSlicer, OrcaSlicer and Bambu Studio as one figure made of one part per color, already set to filament 1 (black), 2, 3... in the order listed in the figure-by-color folder. Match those filament slots to your spools. The figure-by-color STLs are the same parts for any other slicer: load them together as one multi-part object.`,
+      prof ? `Settings already in the file: wall generator Arachne, 100% infill${mix ? ", mixed color sublayers, tree supports and a 5 mm brim. Snap the supports and brim off before clicking the figure into its base" : ", no supports, figure flat on the bed"}. Check the sliced preview before printing.` : `Suggested slicer settings: 0.4 mm nozzle, 0.2 mm layers (colors are 4 layers deep), 100% infill, wall generator set to Arachne (it keeps the thin black lines and outline whole; Classic drops parts of them), no supports, figure flat on the bed as exported.`,
       `Recipe: ${JSON.stringify(state)}`, "",
     ].join("\n");
     await deliver(base + (which.length > 1 ? "" : "-" + which[0]) + ".zip", zip([...files, ["README.txt", readme]]));
@@ -2449,7 +2621,7 @@ $("editPx").addEventListener("click", edOpen);
 window.addEventListener("keydown", e => { if ($("editor").open && (e.metaKey || e.ctrlKey) && e.key === "z") { e.preventDefault(); $("edUndo").click(); } });
 
 // test hook
-window.__bitforge = { cleanSpecks, ED, edOpen, get edited() { return edited; }, TEMPLATES, ART, get matInfo() { return matInfo; }, templateSprite, makeSprite, readUpload, setUpload: u => { upload = u; }, readable, relLum, state, buildSprite, buildParts, printObjects, stlBinary, threeMF, objFiles, parseText, voxelSize, colorOf, RACES, CLASSES, OPTS, get current() { return current; } };
+window.__bitforge = { cleanSpecks, ED, edOpen, get edited() { return edited; }, TEMPLATES, ART, get matInfo() { return matInfo; }, templateSprite, makeSprite, readUpload, setUpload: u => { upload = u; }, readable, relLum, state, buildSprite, buildParts, printObjects, stlBinary, threeMF, objFiles, parseText, bambuProject, bambuPresets, paletteMix, paletteSpool, mixRgb, mixLabel, hexLab, dE00, BAMBU, colorOf0, spoolList, syncForm, rebuild, applyTemplate, voxelSize, colorOf, RACES, CLASSES, OPTS, get current() { return current; } };
 
 Object.assign(state, parseText($("desc").value, state)); state.name = "Bromli";
 applyTemplate(state, state.tpl); syncForm(); resize(); rebuild();
