@@ -163,7 +163,7 @@ dialog.editor::backdrop { background: rgba(10, 12, 18, 0.55); }
     <section>
       <h2>Print settings</h2>
       <label class="f">Print as<select id="printAs">
-        <option value="spectrum">Full spectrum, standing up</option><option value="4">4 filaments, lying flat</option><option value="5">5 filaments, lying flat</option><option value="8">8 filaments, lying flat</option><option value="all">Every color, lying flat (10 to 15 filaments)</option></select></label>
+        <option value="spectrum">Full spectrum, standing up</option><option value="spectrum-flat">Full spectrum, lying flat</option><option value="spectrum-halves">Full spectrum, two flat halves to glue</option><option value="4">4 filaments, lying flat</option><option value="5">5 filaments, lying flat</option><option value="8">8 filaments, lying flat</option><option value="all">Every color, lying flat (10 to 15 filaments)</option></select></label>
       <p class="hint" id="profileHint"></p>
       <div class="grid2">
         <label class="f">Scale<select id="scale">
@@ -254,7 +254,7 @@ const state = {
   name: "Bromli", race: "dwarf", cls: "cleric", outfit: "robe", head: "none", weapon: "hammer", offhand: "shield",
   hair: "short", beard: "long", cape: true,
   colors: { skin: "#d9a07a", hair: "#8a4a22", primary: "#e8e2d0", secondary: "#a8262b", metal: "#a9b0bb", leather: "#6b4428", gem: "#59d0ff", trim: "#e2b440", bone: "#ece3c8", base: "#141318" },
-  tpl: "a_fighter", recolor: {}, scale: "28", baseShape: "round", baseSize: "25", baseH: "4", fit: "normal", spools: "palette", printer: "H2C", nozzle: "0.4", artStyle: "shaded", outline: "thick", maxColors: "all", shading: false, backColor: true,
+  tpl: "a_fighter", recolor: {}, scale: "28", baseShape: "round", baseSize: "25", baseH: "4", fit: "normal", spools: "palette", lay: "stand", printer: "H2C", nozzle: "0.4", artStyle: "shaded", outline: "thick", maxColors: "all", shading: false, backColor: true,
 };
 
 /* ---------------- Voxel grid ---------------- */
@@ -1585,8 +1585,9 @@ function buildParts(s) {
   const sp = makeSprite(s);
   const ps = sp.ps || voxelSize(s.scale) / 2;
   const Rz = s.scale === "54" ? 0.6 : 0.4, Tp = (s.scale === "54" ? 4.2 : 2.8) - Rz; // the figure is exactly as thick as its tab
-  const Cd = 0.8; // colors run Cd deep from the front face
-  const bsp = s.backColor ? makeSprite(s, true) : null, Rb = 0.8; // back colors: bottom 4 layers
+  const bsp = s.backColor ? makeSprite(s, true) : null, thick = Tp + Rz, lying = filmLayers(s, s.lay === "halves" ? thick / 2 : thick);
+  const Cd = lying ? lying.front * lying.height : 0.8; // colors run Cd deep from the front face
+  const Rb = lying ? (lying.halves ? 0 : lying.first) + lying.back * lying.height : 0.8; // back colors: bottom 4 layers
   const hasBase = s.baseShape !== "none";
   const fit = FITS[s.fit] ?? 0.15;
   const bh = Number(s.baseH), sd = bh - 1.2, th = sd - 0.2;
@@ -1604,11 +1605,12 @@ function buildParts(s) {
   let colorMap = null;
   const pseudo = { triColor: [...sp.pix.values(), ...(bsp ? bsp.pix.values() : [])] };
   if (s.maxColors && s.maxColors !== "all" && !(TEMPLATES[s.tpl] && s.maxColors === "5")) colorMap = limitColors(pseudo, Number(s.maxColors));
-  if (SPOOL_LINES[s.spools] || s.spools === "palette") colorMap = mergeSameColors(pseudo, colorMap); // shades that land on the same spool become one filament
+  if (SPOOL_LINES[s.spools] || (s.spools === "palette" && !lying)) colorMap = mergeSameColors(pseudo, colorMap); // shades that land on the same spool become one filament
   if (colorMap) for (const P of [sp, bsp]) if (P) for (const [k, m] of P.pix) P.pix.set(k, colorMap.get(m) || m);
   if (ART[s.tpl] && s.artStyle !== "shaded") { cleanSpecks(sp.pix); if (bsp) cleanSpecks(bsp.pix); }
+  const films = lying && filmPlan(sp.pix, bsp && bsp.pix, lying);
   const minX = Math.min(sp.minX, -n), maxX = Math.max(sp.maxX, n - 1);
-  let xs = lin(minX, maxX + 1, ps), ys = lin(0, sp.maxY + 1, ps), zs = uniq([0, Tp + Rz - Cd, Tp + Rz, ...(bsp ? [Rb] : [])]);
+  let xs = lin(minX, maxX + 1, ps), ys = lin(0, sp.maxY + 1, ps), zs = uniq([0, Tp + Rz - Cd, Tp + Rz, ...(bsp ? [Rb] : []), ...(films ? [films.halves ? thick / 2 : films.first] : [])]);
   // Back face colors come from a back-view sprite; the silhouette outline stays black on both faces.
   const backColor = (x, y, m) => {
     if (!bsp) return "ink";
@@ -1621,8 +1623,8 @@ function buildParts(s) {
       const ix = Math.floor(cx / ps), iy = Math.floor(cy / ps), m = sp.pix.get(sp.key(ix, iy));
       if (!m) return null;
       if (cz > Tp + Rz) return null; // black lines and gaps are level with the colors: lowered, every thin line was a slit, every black dot a pit and every gap a ledge
-      if (bsp && cz < Rb) return backColor(ix, iy, m);
-      return m !== "ink" && cz > Tp + Rz - Cd ? m : "ink";
+      if (bsp && cz < Rb) { const b = backColor(ix, iy, m); return b === "ink" || !films ? b : (cz < films.first && !films.halves ? films.plate : films.back).get(b); }
+      return m !== "ink" && cz > Tp + Rz - Cd ? (films ? films.front.get(m) : m) : "ink";
     }
     if (!hasBase) return null;
     if (cy > -th && Math.abs(cx) < tw / 2 && cz > 0 && cz < tt) return "ink";
@@ -1657,7 +1659,7 @@ function buildParts(s) {
     base = m;
   }
   let topY = 0; for (let i = 1; i < fig.verts.length; i += 3) topY = Math.max(topY, fig.verts[i]);
-  return { fig, figGrid: { G, xs, ys, zs }, colorMap: null, base, backColor: !!bsp, vs: ps, vf: ps, flat: true, th: hasBase ? th : 0, z0: 0, bh, fit, figHeight: topY, Tp, Rz, sprite: sp, backSprite: bsp };
+  return { fig, figGrid: { G, xs, ys, zs }, colorMap: null, films, base, backColor: !!bsp, vs: ps, vf: ps, flat: true, th: hasBase ? th : 0, z0: 0, bh, fit, figHeight: topY, Tp, Rz, sprite: sp, backSprite: bsp };
 }
 
 /* One tab size per base size (like the commercial standees: 16 mm on a 25 mm base, 32 mm on a 50 mm
@@ -1734,6 +1736,80 @@ function paletteMix(hex) {
 }
 function paletteSpool(hex) { return PALETTE[mixList().slice(0, 5).map((m, i) => [Math.hypot(...hexLab(hex).map((v, k) => v - m.lab[k])), i]).sort((p, q) => p[0] - q[0])[0][1]]; }
 const mixLabel = m => m.parts.map(([i, pc]) => (m.parts.length > 1 ? pc + "% " : "") + PALETTE[i].name.toLowerCase()).join(" + ");
+/* Full spectrum lying flat. Bambu Studio splits a layer into one thin film per spool, stacked in spool order, so a flat
+   face shows its top film with the ones below shining through. FILM holds how strongly each spool absorbs and scatters
+   red, green and blue light per mm, fitted to Bambu's 290 swatch measurements (average error 5.7 dE76). Those are of
+   upright walls, so colors on a flat face are an estimate. The first layer on the plate is never split: the back shows
+   one plain spool, thin enough that the films above it still tint it. */
+const FILM = { absorb: [[17.108, 1.632, 0.206], [0.327, 25.604, 6.833], [0.005, 0.09, 35.498], [11.888, 11.691, 12.72], [0.002, 0.003, 0.005]], scatter: [[8.6, 11.4, 15.2], [32.7, 28.4, 24.6], [28.3, 21.1, 15.7], [7.9, 9.5, 11.5], [19.1, 19.7, 20.4]] };
+const FILM_FADE = FILM.absorb.map((a, i) => a.map((v, ch) => Math.sqrt(3 * v * (v + FILM.scatter[i][ch])))); // light lost per mm of film
+const FILM_FULL = FILM.absorb.map((a, i) => a.map((v, ch) => { const q = 2 * FILM_FADE[i][ch] / (3 * (v + FILM.scatter[i][ch])); return (1 - q) / (1 + q); })); // reflectance of a thick block
+function filmOver(under, i, mm) { // reflectance (linear r, g, b) after printing mm of spool i on top
+  return under.map((g, ch) => { const R = FILM_FULL[i][ch], v = (g - R) / (1 - g * R) * Math.exp(-2 * FILM_FADE[i][ch] * mm); return (R + v) / (1 + R * v); });
+}
+const filmOut = v => 0.48 * v / (1 - v / 2); // 4% bounces off the surface, half of the rest back into the plastic
+const filmHex = r => "#" + r.map((v, ch) => { v = Math.max(0, filmOut(v) - filmOut(FILM_FULL[3][ch]) + 0.007); /* plain black shows as black as the outline, which is the same plastic */ return Math.round(255 * Math.min(1, v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)).toString(16).padStart(2, "0"); }).join("");
+/* Spool orders to pick from per figure, bottom film to top. Magenta over yellow gives the reds, yellow over magenta the
+   oranges and skin, cyan over yellow the greens, magenta over cyan the purples; no order gives all of them. */
+const FILM_ORDERS = [[1, 2, 0, 3, 4], [2, 1, 0, 3, 4], [0, 2, 1, 3, 4], [2, 0, 1, 3, 4], [0, 1, 2, 3, 4]], filmMemo = {}, FILM_CALM = 0.25;
+function filmLayers(s, thick) {
+  if (s.spools !== "palette" || s.lay === "stand" || !BAMBU[s.printer]) return null;
+  const fine = s.nozzle === "0.2", halves = s.lay === "halves", first = fine ? 0.1 : halves ? 0.2 : 0.12, step = fine ? 0.12 : 0.2, n = Math.round((thick - first) / step), height = (thick - first) / n;
+  const front = Math.round(0.8 / height);
+  return { halves, first, height, front, back: halves ? front : Math.round((0.8 - first) / height) };
+}
+/* Every color the films can make on the front, or on the back over each plain spool of the first layer. */
+function filmColors(o, L, back) {
+  const key = [o, L.first, L.height, L.front, L.back, back].join(); if (filmMemo[key]) return filmMemo[key];
+  const order = FILM_ORDERS[o], out = [];
+  for (const m of mixList()) {
+    const parts = [...m.parts].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])), pile = back ? [...parts].reverse() : parts;
+    let r = FILM_FULL[3]; // the black inside
+    for (let k = back ? L.back : L.front; k--;) for (const [i, pc] of pile) r = filmOver(r, i, pc / 100 * L.height);
+    for (const plate of back ? [0, 1, 2, 3, 4] : [-1]) {
+      const q = back ? filmOver(r, plate, L.first) : r, one = parts.length === 1 && (!back || parts[0][0] === plate), hex = one && parts[0][0] !== 3 ? PALETTE[parts[0][0]].hex : filmHex(q);
+      out.push({ parts, plate, hex, lab: hexLab(filmHex(q)), cost: m.cost });
+    }
+  }
+  return filmMemo[key] = out;
+}
+function filmPick(hex, list, calm = 0, plate = null) { // calm: how much to avoid colors brighter than asked for, or the back turns browns pink and greens yellow
+  const memo = list.picks || (list.picks = {}), id = [hex, calm, plate].join(); if (memo[id]) return memo[id];
+  const a = hexLab(hex), ca = Math.hypot(a[1], a[2]), ha = Math.atan2(a[2], a[1]) * 180 / Math.PI; let best = null, bd = 1e9;
+  for (const m of list) {
+    if (plate !== null && m.plate !== plate) continue;
+    const b = m.lab, cb = Math.hypot(b[1], b[2]), turn = Math.abs((Math.atan2(b[2], b[1]) * 180 / Math.PI - ha + 540) % 360 - 180) * Math.min(1, ca / 30, cb / 30);
+    const d = dE00(a, b) + m.cost + 0.1 * Math.max(0, turn - 12) + calm * Math.max(0, cb - ca - 6);
+    if (d < bd) { bd = d; best = { ...m, off: d + 0.15 * Math.max(0, turn - 12) }; } // off also counts a wrong hue more: a pink cape is worse than a dull red one
+  }
+  return memo[id] = best;
+}
+/* Slot names for the mesh: "mix#rrggbb" on the front, "bak#rrggbb" and "plt#rrggbb" (first layer) on the back, all named by the color you see. */
+function filmPlan(pix, backPix, L) {
+  const count = P => { const n = new Map(); if (P) for (const m of P.values()) if (m !== "ink") n.set(m, (n.get(m) || 0) + 1); return n; };
+  const F = count(pix), B = count(backPix), off = o => { let e = 0; for (const [m, n] of L.halves ? [...F, ...B] : F) e += n * filmPick(colorOf0(m), filmColors(o, L, false)).off; return e; };
+  const o = FILM_ORDERS.map((_, i) => [off(i), i]).sort((a, b) => a[0] - b[0])[0][1], plan = { ...L, order: FILM_ORDERS[o], slots: new Map(), front: new Map(), back: new Map(), plate: new Map() };
+  const slot = (kind, m, v) => { const id = kind + m.hex; if (!plan.slots.has(id)) plan.slots.set(id, v); return id; };
+  for (const m of F.keys()) { const c = filmPick(colorOf0(m), filmColors(o, L, false)); plan.front.set(m, slot("mix", c, c.parts)); }
+  if (L.halves) { // both faces print face up
+    for (const m of B.keys()) { const c = filmPick(colorOf0(m), filmColors(o, L, false)); plan.back.set(m, slot("mix", c, c.parts)); }
+    return plan;
+  }
+  // on the back, all shades of one color start on the same plain spool, so a green tunic doesn't come out half yellow, half white
+  const groups = [], list = filmColors(o, L, true);
+  for (const m of [...B.keys()].sort((a, b) => B.get(b) - B.get(a))) {
+    const lab = hexLab(colorOf0(m)), hue = Math.atan2(lab[2], lab[1]) * 180 / Math.PI, gray = Math.hypot(lab[1], lab[2]) < 14;
+    const g = !gray && groups.find(q => !q.gray && Math.abs((q.hue - hue + 540) % 360 - 180) < 20 && dE00(q.lab, lab) < 24); // red, brown and skin are near in hue, but not shades of each other
+    if (g) g.shades.push(m); else groups.push({ lab, hue, gray, shades: [m] });
+  }
+  for (const { shades } of groups) {
+    const cost = q => shades.reduce((e, m) => e + B.get(m) * filmPick(colorOf0(m), list, FILM_CALM, q).off, 0);
+    const best = [0, 1, 2, 3, 4].map(q => [cost(q), q]).sort((a, b) => a[0] - b[0])[0][1];
+    for (const m of shades) { const c = filmPick(colorOf0(m), list, FILM_CALM, best); plan.back.set(m, slot("bak", c, c.parts)); plan.plate.set(m, slot("plt", c, [[c.plate, 100]])); }
+  }
+  return plan;
+}
+const filmSlot = sl => /^(mix|bak|plt)#/.test(sl);
 function mergeSameColors(mesh, map) {
   const first = new Map(), m2 = new Map();
   for (const c of new Set(mesh.triColor)) {
@@ -1767,10 +1843,11 @@ function limitColors(mesh, n) {
 }
 
 /* Printer space (mm, Z up). Flat-back figures lie on their back; the base sits upright beside them.
-   Full-spectrum figures stand on their tab instead: colors mix between stacked layers, so they only show on
-   upright walls. Lying down, each face would show just the last spool printed. */
-const standing = () => state.spools === "palette";
+   Full-spectrum figures stand on their tab unless "lying flat" is picked: the films of a layer blend best seen from
+   the side, on upright walls. */
+const standing = () => state.spools === "palette" && state.lay === "stand";
 function printObjects(parts, stand = standing()) {
+  if (parts.films && parts.films.halves) return printHalves(parts);
   const out = [];
   const bbox = P => { const b = [1e9, -1e9, 1e9, -1e9, 1e9, -1e9]; for (let i = 0; i < P.length; i += 3) for (let a = 0; a < 3; a++) { b[a * 2] = Math.min(b[a * 2], P[i + a]); b[a * 2 + 1] = Math.max(b[a * 2 + 1], P[i + a]); } return b; };
   const V = parts.fig.verts, P = new Float32Array(V.length);
@@ -1783,11 +1860,35 @@ function printObjects(parts, stand = standing()) {
   for (let i = 0; i < P.length; i += 3) { P[i + 1] -= fy; P[i + 2] -= fb[4]; }
   fb = bbox(P);
   const toPrint = stand ? (x, y, z) => [x, -z - fy, y - zShift] : (x, y, z) => [x, y - fy, z - zShift];
-  out.push({ name: "figure", P, mesh: parts.fig, colors: figureColorParts(parts, toPrint) });
+  out.push({ name: "figure", P, mesh: parts.fig, films: parts.films, colors: figureColorParts(parts, toPrint) });
   if (parts.base) {
     const BV = parts.base.verts, Q = new Float32Array(BV.length);
     let minX = 1e9; for (let i = 0; i < BV.length; i += 3) minX = Math.min(minX, BV[i]);
     for (let i = 0; i < BV.length; i += 3) { Q[i] = BV[i] - minX + fb[1] + (stand ? 14 : 5); Q[i + 1] = -BV[i + 2]; Q[i + 2] = BV[i + 1] + parts.bh; }
+    out.push({ name: "base", P: Q, mesh: parts.base });
+  }
+  return out;
+}
+
+/* Two halves: the figure split through its black middle, each half lying on the split with its colored face up. */
+function printHalves(parts) {
+  const { G, xs, ys, zs } = parts.figGrid, half = (parts.Tp + parts.Rz) / 2, mid = zs.findIndex(z => Math.abs(z - half) < 1e-6), out = [];
+  let right = 0;
+  for (const name of ["back-half", "front-half"]) {
+    const front = name === "front-half", H = new Grid(1);
+    for (const [k, c] of G.m) if ((k % 512 - 128 >= mid) === front) H.m.set(k, c); // k % 512: the z index
+    makeManifold(H);
+    const m = meshFromGrid(H, xs, ys, zs), b = [1e9, -1e9, 1e9, -1e9]; // turned, the back half is mirrored left to right
+    for (let i = 0; i < m.verts.length; i += 3) { const x = front ? m.verts[i] : -m.verts[i], y = m.verts[i + 1]; b[0] = Math.min(b[0], x); b[1] = Math.max(b[1], x); b[2] = Math.min(b[2], y); b[3] = Math.max(b[3], y); }
+    const dx = right - b[0], fy = (b[2] + b[3]) / 2, toPrint = front ? (x, y, z) => [x + dx, y - fy, z - half] : (x, y, z) => [dx - x, y - fy, half - z];
+    const P = new Float32Array(m.verts.length); for (let i = 0; i < P.length; i += 3) P.set(toPrint(m.verts[i], m.verts[i + 1], m.verts[i + 2]), i);
+    out.push({ name, P, mesh: m, films: parts.films, colors: figureColorParts({ ...parts, figGrid: { G: H, xs, ys, zs } }, toPrint) });
+    right += b[1] - b[0] + 5;
+  }
+  if (parts.base) {
+    const BV = parts.base.verts, Q = new Float32Array(BV.length);
+    let minX = 1e9; for (let i = 0; i < BV.length; i += 3) minX = Math.min(minX, BV[i]);
+    for (let i = 0; i < BV.length; i += 3) { Q[i] = BV[i] - minX + right; Q[i + 1] = -BV[i + 2]; Q[i + 2] = BV[i + 1] + parts.bh; }
     out.push({ name: "base", P: Q, mesh: parts.base });
   }
   return out;
@@ -1930,28 +2031,28 @@ function bambuPresets(s) {
   };
 }
 /* Filament slots: real spools first, then (Palette only) one mixed slot per blended color. */
-function bambuFilaments(s, slots) {
-  const at = new Map();
+function bambuFilaments(s, slots, films) {
+  const at = new Map(), order = films ? films.order : [0, 1, 2, 3, 4], spool = i => order.indexOf(i) + 1;
   if (s.spools !== "palette") {
     const list = [...slots].sort((a, b) => (b === "ink") - (a === "ink"));
     list.forEach((sl, i) => at.set(sl, i + 1));
-    return { at, spools: list.map(colorOf), mixes: [] };
+    return { at, order, spools: list.map(colorOf), mixes: [] };
   }
   const mixes = [], ids = new Map();
   for (const sl of slots) {
-    if (sl === "ink") { at.set(sl, 4); continue; }
-    if (/^(base2?|tab)$/.test(sl)) { at.set(sl, PALETTE.indexOf(paletteSpool(colorOf0(sl))) + 1); continue; }
-    const m = paletteMix(colorOf0(sl));
-    if (m.parts.length === 1) { at.set(sl, m.parts[0][0] + 1); continue; }
-    if (!ids.has(m)) { mixes.push(m); ids.set(m, PALETTE.length + mixes.length); }
-    at.set(sl, ids.get(m));
+    if (sl === "ink") { at.set(sl, spool(3)); continue; }
+    if (/^(base2?|tab)$/.test(sl)) { at.set(sl, spool(PALETTE.indexOf(paletteSpool(colorOf0(sl))))); continue; }
+    const m = films ? { parts: films.slots.get(sl), hex: colorOf0(sl) } : paletteMix(colorOf0(sl)), id = m.parts.join(";");
+    if (m.parts.length === 1) { at.set(sl, spool(m.parts[0][0])); continue; }
+    if (!ids.has(id)) { mixes.push(m); ids.set(id, PALETTE.length + mixes.length); }
+    at.set(sl, ids.get(id));
   }
-  return { at, spools: PALETTE.map(p => p.hex), mixes };
+  return { at, order, spools: order.map(i => PALETTE[i].hex), mixes };
 }
 function bambuProject(objs, title, s) {
-  const pre = bambuPresets(s), mix = s.spools === "palette", [, cx, cy] = BAMBU[s.printer];
+  const pre = bambuPresets(s), mix = s.spools === "palette", films = objs.map(o => o.films).find(Boolean), [, cx, cy] = BAMBU[s.printer];
   const bodies = objs.map(o => ({ name: o.name, vols: o.colors && o.colors.length ? o.colors : [{ slot: o.mesh.triColor[0], P: o.P, mesh: o.mesh }] }));
-  const F = bambuFilaments(s, new Set(bodies.flatMap(b => b.vols.map(v => v.slot)))), nS = F.spools.length, n = nS + F.mixes.length;
+  const F = bambuFilaments(s, new Set(bodies.flatMap(b => b.vols.map(v => v.slot))), films), nS = F.spools.length, n = nS + F.mixes.length;
   const esc = t => t.replace(/[<>&"]/g, c => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c]));
   // everything keeps its place relative to the others, in front of the prime tower, which can be 75 mm deep with a 0.4 nozzle: together they fit the 180 mm plate of an A1 mini
   const b = [1e9, -1e9, 1e9, -1e9]; for (const o of objs) for (let i = 0; i < o.P.length; i += 3) { b[0] = Math.min(b[0], o.P[i]); b[1] = Math.max(b[1], o.P[i]); b[2] = Math.min(b[2], o.P[i + 1]); b[3] = Math.max(b[3], o.P[i + 1]); }
@@ -1968,7 +2069,7 @@ function bambuProject(objs, title, s) {
       model.push(`</vertices>\n<triangles>\n`);
       for (let t = 0; t < v.mesh.tris.length; t += 3) model.push(`<triangle v1="${v.mesh.tris[t]}" v2="${v.mesh.tris[t + 1]}" v3="${v.mesh.tris[t + 2]}"/>\n`);
       model.push(`</triangles>\n</mesh>\n</object>\n`);
-      const k = F.at.get(v.slot), label = body.name !== "figure" ? body.name : k > nS ? mixLabel(F.mixes[k - nS - 1]) : mix ? PALETTE[k - 1].name.toLowerCase() : colorName(v.slot);
+      const k = F.at.get(v.slot), label = !/^(figure|(front|back)-half)$/.test(body.name) ? body.name : k > nS ? mixLabel(F.mixes[k - nS - 1]) : mix ? PALETTE[F.order[k - 1]].name.toLowerCase() : colorName(v.slot);
       partCfg.push(`<part id="${id}" subtype="normal_part">\n<metadata key="name" value="${esc(label)}"/>\n<metadata key="extruder" value="${k}"/>\n</part>\n`);
     }
     id++;
@@ -1981,8 +2082,10 @@ function bambuProject(objs, title, s) {
   cfg.push(`<plate>\n<metadata key="plater_id" value="1"/>\n<metadata key="plater_name" value=""/>\n<metadata key="locked" value="false"/>\n${inst.join("")}</plate>\n</config>\n`);
   // what we change from Bambu's preset
   const change = { wall_generator: "arachne", sparse_infill_density: "100%", sparse_infill_pattern: "zig-zag" };
-  if (mix) Object.assign(change, { enable_mixed_color_sublayer: "1", enable_support: "1", support_type: "tree(auto)", support_filament: "4", support_interface_filament: "4", brim_type: "outer_only", brim_width: "5" });
-  if (mix && s.nozzle === "0.2") change.layer_height = "0.12"; // Bambu's thickest usual layer for this nozzle, so the thinnest share still prints
+  if (mix) change.enable_mixed_color_sublayer = "1";
+  if (films) Object.assign(change, { initial_layer_print_height: String(films.first), layer_height: films.height.toFixed(4) }); // a thin first layer, so the back's first spool is tinted by the films on it
+  else if (mix) Object.assign(change, { enable_support: "1", support_type: "tree(auto)", support_filament: "4", support_interface_filament: "4", brim_type: "outer_only", brim_width: "5" });
+  if (mix && !films && s.nozzle === "0.2") change.layer_height = "0.12"; // Bambu's thickest usual layer for this nozzle, so the thinnest share still prints
   const each = f => Array.from({ length: n }, (_, i) => f(i)), hexes = [...F.spools, ...F.mixes.map(m => m.hex)].map(h => h.toUpperCase());
   const labs = hexes.map(h => hexLab(h)), heads = /^(H2C|H2D|H2DP|X2D)$/.test(s.printer) ? 2 : 1;
   const settings = {
@@ -1997,7 +2100,7 @@ function bambuProject(objs, title, s) {
   };
   if (mix) Object.assign(settings, {
     filament_is_mixed: each(i => i < nS ? "0" : "1"),
-    filament_mixed_components: each(i => i < nS ? "" : F.mixes[i - nS].parts.map(p => p[0] + 1).join(",")),
+    filament_mixed_components: each(i => i < nS ? "" : F.mixes[i - nS].parts.map(p => F.order.indexOf(p[0]) + 1).join(",")),
     filament_mixed_sublayer_ratios: each(i => i < nS ? "" : F.mixes[i - nS].parts.map(p => (p[1] / 100).toFixed(2)).join(",")),
     filament_mixed_gradient: each(() => "0"), filament_mixed_gradient_range: each(() => ""), filament_mixed_gradient_curve: each(() => ""), filament_mixed_gradient_per_part: each(() => "0"),
   });
@@ -2198,18 +2301,18 @@ function syncForm() {
   for (const [k] of COLOR_SLOTS) $("c_" + k).value = state.colors[k];
   $("offhand").disabled = state.weapon === "bow";
 }
-/* Print as: full spectrum mixes every color from the five Palette spools and has to stand up; the others lie flat
-   with one ordinary spool per color. The choice is kept as the pair spools + maxColors. */
-const printAs = s => s.spools === "palette" ? "spectrum" : s.maxColors;
+/* Print as: full spectrum mixes every color from the five Palette spools, standing up, lying flat or as two flat halves; the others lie
+   flat with one ordinary spool per color. The choice is kept as spools + lay (Palette only) + maxColors. */
+const printAs = s => s.spools !== "palette" ? s.maxColors : s.lay === "stand" ? "spectrum" : "spectrum-" + s.lay;
 const FLAT_DEFAULT = "5"; // filaments when a choice leaves full spectrum: fits one AMS plus the outside spool
 /* Base diameter and height that go with each scale: the same proportions as 25 x 4 mm at 28 mm, in the sizes on offer. */
 const SCALE_BASE = { "28": ["25", "4"], "32": ["32", "5"], "54": ["50", "6"] };
 function showProfile() {
   const on = !!BAMBU[state.printer], mix = state.spools === "palette", pre = on && bambuPresets(state), n = state.maxColors;
   $("nozzle").disabled = !on;
-  $("layFlat").hidden = mix; // full spectrum figures print standing
+  $("layFlat").hidden = standing();
   $("profileHint").textContent = mix
-    ? `Five Bambu PLA Palette spools, mixed into every color. The mini prints standing on its tab with supports, because the colors only mix on upright walls. The preview shows the predicted colors, which are softer than the originals. The 3MF is made for ${pre.printer} and needs Bambu Studio 2.9.1 or newer; if yours is another printer, change Printer profile.`
+    ? `Five Bambu PLA Palette spools, mixed into every color. ${standing() ? "The mini prints standing on its tab with supports, because the colors mix best on upright walls. The preview shows the predicted colors, which are softer than the originals." : `${state.lay === "halves" ? "The mini prints as two thin halves, front and back, each lying flat with its colors up and no supports. Glue them back to back and click them into the base together while the glue sets." : "The mini prints lying on its back without supports. The back starts on the plate, where colors can't mix: browns turn black and greens pale. Two halves keep both sides colorful."} On a flat face the colors come from thin see-through films printed on top of each other, so reds turn pinker. The preview is an estimate from Bambu's color samples: print one mini to check before you print more.`} The 3MF is made for ${pre.printer} and needs Bambu Studio 2.9.1 or newer; if yours is another printer, change Printer profile.`
     : `${n === "all" ? "One spool for every color" : `Up to ${n} spools, black included`}, one color each. The mini prints lying on its back without supports. ${on ? `The 3MF is made for ${pre.printer} with ${pre.filament}.` : "The 3MF opens in any slicer."}`;
 }
 function readForm() {
@@ -2228,12 +2331,14 @@ document.querySelector(".rail").addEventListener("input", e => {
   else {
     // full spectrum, Palette spools and a Bambu printer go together, so changing one keeps the others in step
     const v = e.target.value, was = printAs(state);
-    if (id === "printAs") { if (v === "spectrum") $("spools").value = "palette"; else if (was === "spectrum") $("spools").value = "matte"; }
-    if (id === "printer" && v === "any" && was === "spectrum") $("spools").value = "any";
+    const mixed = /^spectrum/.test(was);
+    if (id === "printAs") { if (/^spectrum/.test(v)) { $("spools").value = "palette"; state.lay = v.split("-")[1] || "stand"; } else if (mixed) $("spools").value = "matte"; }
+    if (id === "spools" && v === "palette" && !mixed) state.lay = "flat"; // the ordinary options lie flat, so stay lying
+    if (id === "printer" && v === "any" && mixed) $("spools").value = "any";
     if ($("spools").value === "palette" && $("printer").value === "any") $("printer").value = "H2C";
     if (id === "scale") { [$("baseSize").value, $("baseH").value] = SCALE_BASE[v]; firstFrame = true; } // and fit the new size in the view
     readForm();
-    state.maxColors = state.spools === "palette" ? "all" : id === "printAs" ? v : was === "spectrum" ? FLAT_DEFAULT : state.maxColors;
+    state.maxColors = state.spools === "palette" ? "all" : id === "printAs" ? v : mixed ? FLAT_DEFAULT : state.maxColors;
   }
   if (state.weapon === "bow") state.offhand = "none";
   syncForm(); rebuild();
@@ -2322,10 +2427,12 @@ function hexRgb(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255
 function shade(hex, f) { const [r, g, b] = hexRgb(hex); const d = v => Math.max(0, Math.min(255, Math.round(v * f))).toString(16).padStart(2, "0"); return "#" + d(r) + d(g) + d(b); }
 function colorOf(slot) {
   const c = colorOf0(slot);
+  if (filmSlot(slot)) return c;
   if (state.spools === "palette") return slot === "ink" ? c : slot === "base" || slot === "base2" || slot === "tab" ? paletteSpool(c).hex : paletteMix(c).hex; // the base prints flat, where layers can't mix, so it gets one spool
   return slot === "ink" || !SPOOL_LINES[state.spools] ? c : nearestSpool(c, state.spools).hex;
 }
 function colorOf0(slot) {
+  if (filmSlot(slot)) return slot.slice(3);
   const sfx = slot.slice(-1);
   if (sfx === "+" || sfx === "-") {
     const [r, g, b] = hexRgb(colorOf0(slot.slice(0, -1)));
@@ -2396,8 +2503,8 @@ function rebuild() {
 function spoolList(parts) {
   if (state.spools === "palette") { // only the spools this figure's mixes actually use
     const used = new Set(parts.base ? [paletteSpool(state.colors.base)] : []);
-    for (const c of new Set(parts.fig.triColor)) for (const [i] of c === "ink" ? [[3]] : paletteMix(colorOf0(c)).parts) used.add(PALETTE[i]);
-    return PALETTE.filter(p => used.has(p)).map(p => p.name);
+    for (const c of new Set(parts.fig.triColor)) for (const [i] of c === "ink" ? [[3]] : parts.films ? parts.films.slots.get(c) : paletteMix(colorOf0(c)).parts) used.add(PALETTE[i]);
+    return (parts.films ? parts.films.order.map(i => PALETTE[i]) : PALETTE).filter(p => used.has(p)).map(p => p.name);
   }
   return spoolsOf(parts);
 }
@@ -2427,11 +2534,11 @@ function toast(msg) { $("toast").textContent = msg; clearTimeout(toastTimer); to
 const slug = () => (state.name || "mini").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "mini";
 function buildFiles(which) {
   const objs = printObjects(current), base = slug() + "-" + state.scale + "mm";
-  const flat = standing() ? printObjects(current, false) : objs; // STL and OBJ can't carry color mixes, so they always lie flat
+  const flat = current.films ? printObjects(buildParts({ ...state, lay: "stand" }), false) : standing() ? printObjects(current, false) : objs; // STL and OBJ can't carry color mixes, so they always lie flat, without the films
   const files = [];
   if (which.includes("stl")) for (const o of flat) files.push([`${base}-${o.name}.stl`, stlBinary(o.P, o.mesh.tris)]);
   if (which.includes("stl")) for (const o of flat) if (o.colors && o.colors.length > 1) o.colors.forEach((c, i) => files.push([`${base}-figure-by-color/${i + 1}-${colorName(c.slot).replace(/[^a-z0-9]+/gi, "")}.stl`, stlBinary(c.P, c.mesh.tris)]));
-  if (which.includes("3mf")) files.push(BAMBU[state.printer] ? [`${base}-${state.printer}-${state.nozzle}${state.spools === "palette" ? "-full-spectrum" : ""}.3mf`, bambuProject(objs, state.name, state)] : [base + ".3mf", threeMF(objs, colorOf, state.name)]);
+  if (which.includes("3mf")) files.push(BAMBU[state.printer] ? [`${base}-${state.printer}-${state.nozzle}${state.spools === "palette" ? "-full-spectrum" + (standing() ? "" : "-" + state.lay) : ""}.3mf`, bambuProject(objs, state.name, state)] : [base + ".3mf", threeMF(objs, colorOf, state.name)]);
   if (which.includes("obj")) { const o = objFiles(flat, colorOf, base); files.push([base + ".obj", o.obj], [base + ".mtl", o.mtl]); }
   return { files, base };
 }
@@ -2452,15 +2559,15 @@ async function deliver(name, bytes) {
 async function exportFormat(which) {
   const { files, base } = buildFiles(which);
   if (inViewer || files.length > 1) {
-    const mix = state.spools === "palette", prof = BAMBU[state.printer] && bambuPresets(state);
+    const mix = state.spools === "palette", up = standing(), films = current.films, prof = BAMBU[state.printer] && bambuPresets(state);
     const readme = [
       `${state.name} - Bitforge voxel mini`,
       `Scale ${state.scale}mm, voxel ${current.vf.toFixed(3)} mm. Units: millimetres, Z up, parts sit on Z = 0.`,
-      `Figure: flat pixel standee, ${(current.Tp + current.Rz).toFixed(1)} mm thick, black inside, both faces completely flat, colors 0.8 mm deep so light colors cover the black. ${mix ? "In the .3mf it stands on its tab for printing; the STL and OBJ files lie on their back." : "Already laid on its back for printing."} ${mix ? "Every face is upright, which is what lets the layers mix." : current.backColor ? "The back face is colored too (bottom 4 layers), so color changes happen only in the first and last layers." : "For multi-color printing, the color changes only happen in the top layers."}`,
-      ...(mix ? [`Full spectrum: load Bambu PLA Palette cyan, magenta, yellow, black and white as filaments 1 to 5 (this figure uses ${spoolList(current).join(", ")}). The later filaments are mixes Bambu Studio makes from those five. STL, OBJ and the figure-by-color parts can't carry the mixes: use the .3mf, or print those lying flat with one ordinary spool per color.`] : [`Spools (${SPOOL_LINES[state.spools] ? SPOOL_LINES[state.spools].label : "nearest Bambu PLA Matte; colors as designed"}), filament 1, 2, 3...: ${spoolList(current).join(", ")}.`]),
+      `Figure: flat pixel standee, ${(current.Tp + current.Rz).toFixed(1)} mm thick, black inside, both faces completely flat, colors 0.8 mm deep so light colors cover the black. ${up ? "In the .3mf it stands on its tab for printing; the STL and OBJ files lie on their back." : films && films.halves ? "In the .3mf it is split into a front and a back half, each lying flat with its colors up: glue them back to back (super glue works) and click both into the base while the glue sets. The STL and OBJ files are one piece." : "Already laid on its back for printing."} ${up ? "Every face is upright, which is what lets the layers mix." : current.backColor ? "The back face is colored too (bottom 4 layers), so color changes happen only in the first and last layers." : "For multi-color printing, the color changes only happen in the top layers."}`,
+      ...(mix ? [`Full spectrum: load Bambu PLA Palette ${(films ? films.order : [0, 1, 2, 3, 4]).map(i => PALETTE[i].name.toLowerCase()).join(", ").replace(/, (\w+)$/, " and $1")} as filaments 1 to 5${films ? ", in this order, because it decides which film ends up on top" : ""} (this figure uses ${spoolList(current).join(", ")}). The later filaments are mixes Bambu Studio makes from those five. STL, OBJ and the figure-by-color parts can't carry the mixes: use the .3mf, or print those lying flat with one ordinary spool per color.`] : [`Spools (${SPOOL_LINES[state.spools] ? SPOOL_LINES[state.spools].label : "nearest Bambu PLA Matte; colors as designed"}), filament 1, 2, 3...: ${spoolList(current).join(", ")}.`]),
       current.base ? `Base: ${state.baseSize}mm ${state.baseShape}, ${state.baseH}mm tall. Push the figure's tab (${tabWidth(state.baseSize)} mm wide, the same on every figure for this base size) into the slot until the ridge clicks into the groove. Fit gap ${current.fit} mm per side; choose Tight or Loose if your printer runs fat or thin.` : `No base.`,
       prof ? `Multi-color: the .3mf is a Bambu Studio project for ${prof.printer}, preset ${prof.process}, filament ${prof.filament}.${mix ? " It needs Bambu Studio 2.9.1 or newer." : ""}` : `Multi-color: the .3mf opens in PrusaSlicer, OrcaSlicer and Bambu Studio as one figure made of one part per color, already set to filament 1 (black), 2, 3... in the order listed in the figure-by-color folder. Match those filament slots to your spools. The figure-by-color STLs are the same parts for any other slicer: load them together as one multi-part object.`,
-      prof ? `Settings already in the file: wall generator Arachne, 100% infill${mix ? ", mixed color sublayers, tree supports and a 5 mm brim. Snap the supports and brim off before clicking the figure into its base" : ", no supports, figure flat on the bed"}. Check the sliced preview before printing.` : `Suggested slicer settings: 0.4 mm nozzle, 0.2 mm layers (colors are 4 layers deep), 100% infill, wall generator set to Arachne (it keeps the thin black lines and outline whole; Classic drops parts of them), no supports, figure flat on the bed as exported.`,
+      prof ? `Settings already in the file: wall generator Arachne, 100% infill${films ? `, mixed color sublayers, a ${films.first} mm first layer and ${films.height.toFixed(3)} mm layers, no supports, figure flat on the bed` : mix ? ", mixed color sublayers, tree supports and a 5 mm brim. Snap the supports and brim off before clicking the figure into its base" : ", no supports, figure flat on the bed"}. Check the sliced preview before printing.` : `Suggested slicer settings: 0.4 mm nozzle, 0.2 mm layers (colors are 4 layers deep), 100% infill, wall generator set to Arachne (it keeps the thin black lines and outline whole; Classic drops parts of them), no supports, figure flat on the bed as exported.`,
       `Recipe: ${JSON.stringify(state)}`, "",
     ].join("\n");
     await deliver(base + (which.length > 1 ? "" : "-" + which[0]) + ".zip", zip([...files, ["README.txt", readme]]));
