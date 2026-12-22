@@ -6,7 +6,7 @@ Turn a short description, a hand-drawn pose, or your own pixel art into a flat, 
 
 - 13 shaded pixel-art figures (9 heroes: fighter, rogue, wizard, cleric, ranger, barbarian, bard, berserker, knight; 4 monsters: skeleton, zombie, cultist, lich), each with its own drawn back view
 - Recolor any figure (metal, cloth, skin and more), image upload (large images are scaled down automatically) and a pixel editor
-- 2.8 mm standees (4.2 mm at 54 mm scale), the same thickness as the tab that clicks into the base: flat front and back with the colors and black lines level with each other, 4 layers deep, and the background fill set a little lower so the character stands out
+- 2.8 mm standees (4.2 mm at 54 mm scale), the same thickness as the tab that clicks into the base: completely flat front and back, with the colors, black lines and background gaps all level with each other and the colors 4 layers deep
 - Click-in base with three fit tolerances and a fit test kit; one tab size per base size, so any base fits any figure of that size
 - Optional real spool colors (Bambu PLA Matte or Basic) so the preview matches what prints
 - Optional printer profiles for Bambu Lab printers with a 0.4 or 0.2 mm nozzle: the 3MF opens in Bambu Studio with the printer, filament and slicing settings already chosen
