@@ -12,7 +12,7 @@ Turn a short description, a hand-drawn pose, or your own pixel art into a flat, 
 - Shaded by default (10 to 15 filaments, 2 or 3 tones per material); the Flat style uses one color per material
 - Printable detail: outlines are at least 2 pixels (0.5 mm) wide and color noise is cleaned up. Set the slicer's wall generator to Arachne so the thin black lines print whole
 - Full color by default (no filament limit); Max colors folds to 8, 5 (tuned), 4, 3 or 2 filaments
-- Random hero picks a different figure and a new name on every click
+- Random hero goes through every figure in a random order before any repeats, with a new name on every click
 - Exports STL, 3MF (one part per filament for PrusaSlicer, OrcaSlicer and Bambu Studio) and OBJ, at 28, 32 or 54 mm scale
 
 Everything runs in the browser from the single `index.html` file; there is no backend.
